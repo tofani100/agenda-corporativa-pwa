@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -9,6 +9,8 @@ import {
   Bell,
   LogOut,
   Search,
+  Building2,
+  CheckCircle2,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useAdminMode } from '../contexts/AdminModeContext';
@@ -34,6 +36,23 @@ function isSameDay(a: Date, b: Date): boolean {
   );
 }
 
+function getInitials(name?: string, email?: string): string {
+  const src = (name || email || 'U').trim();
+  const parts = src.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  }
+  return src.slice(0, 2).toUpperCase();
+}
+
+function formatStoreLabel(groupId?: string): string {
+  if (!groupId) return 'Loja 01';
+  return groupId
+    .replace(/^pernambucanas_/i, '')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (l) => l.toUpperCase());
+}
+
 export const Header: React.FC<HeaderProps> = ({
   selectedDate,
   onPrevDay,
@@ -48,11 +67,22 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const { profile, logout } = useAuth();
   const { isAdminMode, canUseAdminMode, isMaster, toggleAdminMode } = useAdminMode();
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Carrega polyfill leve de switch apenas se necessário e disponível
   useEffect(() => {
-    // O controle <input type="checkbox" switch> degrada graciosamente com estilização nativa
-  }, []);
+    if (!menuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(e.target as Node)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [menuOpen]);
 
   const isToday = isSameDay(selectedDate, new Date());
 
@@ -62,146 +92,204 @@ export const Header: React.FC<HeaderProps> = ({
     month: 'short',
   })
     .format(selectedDate)
-    .replace('.', '');
+    .replace(/\./g, '');
 
   const dateInputValue = `${selectedDate.getFullYear()}-${String(
     selectedDate.getMonth() + 1
   ).padStart(2, '0')}-${String(selectedDate.getDate()).padStart(2, '0')}`;
 
+  const initials = getInitials(profile?.name, profile?.email);
+  const storeShort = formatStoreLabel(profile?.groupId);
+
   return (
     <header
       className={`sticky ${
-        isAdminMode ? 'top-[33px]' : 'top-0'
-      } z-30 w-full text-white shadow-md transition-colors duration-200 ${
+        isAdminMode ? 'top-[28px]' : 'top-0'
+      } z-30 w-full text-white shadow-sm transition-colors duration-200 ${
         isAdminMode ? 'bg-[#B91C1C]' : 'bg-[#003399] safe-top'
       }`}
     >
-      <div className="max-w-5xl mx-auto px-3 pt-2 pb-1.5 flex flex-col gap-2">
-        {/* Linha 1: Marca Pernambucanas + Ações Rápidas + Switch Modo Admin */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#FFCC00] text-[#003399] font-black text-sm flex items-center justify-center shrink-0 shadow-xs">
+      <div className="max-w-5xl mx-auto px-2.5 py-1.5 flex flex-col gap-1">
+        {/* Linha 1 Ultra-Compacta (~34px): Marca em 1 linha + Busca IA + Switch Admin + Avatar Limpo */}
+        <div className="flex items-center justify-between gap-2 h-8">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div className="w-6 h-6 rounded-md bg-[#FFCC00] text-[#003399] font-black text-xs flex items-center justify-center shrink-0">
               P
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="font-bold text-sm sm:text-base tracking-tight truncate">
-                  Agenda Pernambucanas
-                </span>
-              </div>
-              <p className="text-[11px] text-white/80 truncate">
-                {profile?.groupId || 'pernambucanas_loja_01'} • {profile?.name}
-              </p>
-            </div>
+            <span className="font-extrabold text-sm tracking-tight whitespace-nowrap truncate">
+              Agenda Pernambucanas
+            </span>
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-medium text-white/90 whitespace-nowrap">
+              {storeShort}
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* Botão Busca / IA */}
+            {/* Botão compacto Busca / IA */}
             <button
               type="button"
               onClick={onOpenAiSearch}
-              aria-label="Buscar ou filtrar tarefas com Inteligência Artificial"
+              aria-label="Buscar ou filtrar tarefas com IA"
               title="Busca / IA"
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`h-7 px-2 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer ${
                 isAdminMode
-                  ? 'bg-red-900/70 hover:bg-red-900 text-white border border-red-400/40'
-                  : 'bg-[#0044CC] hover:bg-blue-600 text-white border border-white/15'
+                  ? 'bg-red-900/80 hover:bg-red-900 border border-red-400/40'
+                  : 'bg-[#0044CC] hover:bg-blue-600 border border-white/15'
               }`}
             >
               <Search className="w-3.5 h-3.5" aria-hidden="true" />
-              <Sparkles className="w-3.5 h-3.5 text-[#FFCC00]" aria-hidden="true" />
-              <span className="hidden sm:inline">Busca / IA</span>
+              <Sparkles className="w-3 h-3 text-[#FFCC00]" aria-hidden="true" />
+              <span className="hidden md:inline">Busca / IA</span>
             </button>
 
-            {/* Botão Alertas Push FCM */}
-            {!notificationsEnabled && (
-              <button
-                type="button"
-                onClick={onEnableNotifications}
-                aria-label="Ativar notificações push de lembretes"
-                title="Ativar Lembretes Push"
-                className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-[#FFCC00] transition cursor-pointer"
-              >
-                <Bell className="w-4 h-4" aria-hidden="true" />
-              </button>
-            )}
-
-            {/* Painel Gestor Master (Whitelist) */}
-            {isMaster && (
-              <button
-                type="button"
-                onClick={onToggleMasterPanel}
-                aria-label="Gerenciar Whitelist de Usuários (Painel Master)"
-                title="Painel Master (Whitelist)"
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  activeView === 'master'
-                    ? 'bg-[#FFCC00] text-[#003399]'
-                    : 'bg-white/15 hover:bg-white/25 text-white'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden md:inline">Whitelist</span>
-              </button>
-            )}
-
-            {/* Switch Modo Admin (exclusivo para admin e master) */}
+            {/* Switch Modo Admin compacto */}
             {canUseAdminMode && (
               <label
                 htmlFor="admin-mode-switch"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer select-none border transition ${
+                className={`h-7 px-2 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer select-none border transition whitespace-nowrap ${
                   isAdminMode
-                    ? 'bg-[#FFCC00] text-[#991B1B] border-yellow-300 shadow-xs'
+                    ? 'bg-[#FFCC00] text-[#991B1B] border-yellow-300'
                     : 'bg-white/10 text-white border-white/20 hover:bg-white/20'
                 }`}
               >
                 <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Modo Admin</span>
-                <span className="sm:hidden">Admin</span>
+                <span>Admin</span>
                 <input
                   id="admin-mode-switch"
                   type="checkbox"
                   {...({ switch: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
                   checked={isAdminMode}
                   onChange={toggleAdminMode}
-                  className="w-3.5 h-3.5 rounded-xs accent-red-700"
+                  className="w-3.5 h-3.5 accent-red-700"
                 />
               </label>
             )}
 
-            {/* Sair */}
-            <button
-              type="button"
-              onClick={logout}
-              aria-label="Sair da conta"
-              title="Sair"
-              className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" aria-hidden="true" />
-            </button>
+            {/* Avatar Profissional do Usuário (sem texto espremido no cabeçalho) */}
+            <div ref={menuContainerRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-label={`Perfil de ${profile?.name || 'usuário'}`}
+                aria-expanded={menuOpen}
+                className="h-7 pl-1 pr-1.5 sm:pr-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 flex items-center gap-1.5 transition cursor-pointer"
+              >
+                {profile?.photoURL ? (
+                  <img
+                    src={profile.photoURL}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="w-5 h-5 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <span className="w-5 h-5 rounded-full bg-[#FFCC00] text-[#003399] text-[10px] font-black flex items-center justify-center shrink-0">
+                    {initials}
+                  </span>
+                )}
+                <span className="hidden sm:inline text-xs font-bold max-w-[110px] truncate whitespace-nowrap">
+                  {profile?.name?.split(' ')[0]}
+                </span>
+              </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 mt-1.5 w-64 rounded-xl bg-white text-slate-900 shadow-xl border border-slate-200 py-2 z-50">
+                  <div className="px-3.5 py-2 border-b border-slate-100">
+                    <p className="text-xs font-extrabold text-slate-900 truncate">
+                      {profile?.name}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">{profile?.email}</p>
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-[#003399] text-[10px] font-bold">
+                        <Building2 className="w-3 h-3" aria-hidden="true" />
+                        {storeShort}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold uppercase">
+                        {profile?.role}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="py-1">
+                    {isMaster && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onToggleMasterPanel();
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                      >
+                        <Users className="w-4 h-4 text-[#003399]" aria-hidden="true" />
+                        <span>
+                          {activeView === 'master'
+                            ? 'Voltar para Agenda'
+                            : 'Gerenciar Whitelist (Master)'}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        if (!notificationsEnabled) onEnableNotifications();
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      {notificationsEnabled ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4 text-[#16A34A]" aria-hidden="true" />
+                          <span>Alertas Push Ativos</span>
+                        </>
+                      ) : (
+                        <>
+                          <Bell className="w-4 h-4 text-[#EA580C]" aria-hidden="true" />
+                          <span>Ativar Alertas Push</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="border-t border-slate-100 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        logout();
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-bold text-[#B91C1C] hover:bg-red-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" aria-hidden="true" />
+                      <span>Sair da Conta</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Linha 2: Seletor de Data Compacto + Botão Fixo "Hoje" */}
+        {/* Linha 2 Ultra-Compacta (~30px): Seletor de Data + Botão Fixo "Hoje" */}
         {activeView === 'dashboard' && (
-          <div className="flex items-center justify-between gap-2 pt-0.5 border-t border-white/15">
-            <div className="flex items-center gap-1 flex-1 min-w-0">
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/15 h-7">
+            <div className="flex items-center gap-0.5 min-w-0">
               <button
                 type="button"
                 onClick={onPrevDay}
                 aria-label="Dia anterior"
-                className="p-1.5 rounded-lg hover:bg-white/15 active:bg-white/25 transition cursor-pointer"
+                className="p-1 rounded-md hover:bg-white/15 active:bg-white/25 transition cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
 
               <label
                 htmlFor="header-date-picker"
-                className="relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs sm:text-sm font-semibold capitalize cursor-pointer truncate"
+                className="relative inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-white/15 text-xs font-bold capitalize cursor-pointer whitespace-nowrap"
               >
                 <Calendar className="w-3.5 h-3.5 text-[#FFCC00] shrink-0" aria-hidden="true" />
-                <span className="truncate">{formattedDate}</span>
+                <span>{formattedDate}</span>
                 {isToday && (
-                  <span className="text-[10px] uppercase font-bold px-1.5 py-0.2 rounded-sm bg-[#FFCC00] text-[#003399]">
+                  <span className="text-[9px] uppercase font-black px-1.5 py-0.2 rounded-sm bg-[#FFCC00] text-[#003399]">
                     Hoje
                   </span>
                 )}
@@ -224,20 +312,19 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={onNextDay}
                 aria-label="Próximo dia"
-                className="p-1.5 rounded-lg hover:bg-white/15 active:bg-white/25 transition cursor-pointer"
+                className="p-1 rounded-md hover:bg-white/15 active:bg-white/25 transition cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
-            {/* Botão Fixo "Hoje" — retorna instantaneamente ao dia atual */}
             <button
               type="button"
               onClick={onToday}
-              className={`px-3 py-1 rounded-lg text-xs font-extrabold tracking-wide transition shrink-0 cursor-pointer ${
+              className={`px-2.5 py-0.5 rounded-md text-[11px] font-extrabold tracking-wide transition shrink-0 cursor-pointer whitespace-nowrap ${
                 isToday
                   ? 'bg-white/15 text-white/90 hover:bg-white/25'
-                  : 'bg-[#FFCC00] text-[#003399] shadow-xs hover:brightness-105'
+                  : 'bg-[#FFCC00] text-[#003399] shadow-2xs hover:brightness-105'
               }`}
             >
               Hoje

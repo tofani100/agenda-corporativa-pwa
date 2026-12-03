@@ -13,6 +13,7 @@ import {
   Pencil,
   Trash2,
   BellRing,
+  ShieldCheck,
   ShieldAlert,
   Users,
 } from 'lucide-react';
@@ -106,9 +107,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     };
     dialog.addEventListener('close', handleClose);
 
-    let handleBackdropClick: ((event: MouseEvent) => void) | null = null;
+    let listener: ((event: MouseEvent) => void) | null = null;
     if (!('closedBy' in HTMLDialogElement.prototype)) {
-      handleBackdropClick = (event: MouseEvent) => {
+      listener = (event: MouseEvent) => {
         if (event.target !== dialog) return;
         const rect = dialog.getBoundingClientRect();
         const inside =
@@ -118,16 +119,15 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
           event.clientX <= rect.left + rect.width;
         if (!inside) dialog.close();
       };
-      dialog.addEventListener('click', handleBackdropClick);
+      dialog.addEventListener('click', listener);
     }
 
     return () => {
       dialog.removeEventListener('close', handleClose);
-      if (handleBackdropClick) dialog.removeEventListener('click', handleBackdropClick);
+      if (listener) dialog.removeEventListener('click', listener);
     };
   }, [onClose]);
 
-  // Carrega auditoria de leitura/conclusão para Gestores (Admin/Master) em tarefas do grupo
   useEffect(() => {
     if (!task || task.source !== 'group' || !profile) {
       setAuditEntries([]);
@@ -177,7 +177,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
   const handleSendInsistentPush = async () => {
     if (!task || !profile) return;
-    setPushStatusMsg('Disparando alerta push para a equipe...');
+    setPushStatusMsg('Disparando alerta push...');
     try {
       const usersSnap = await getDocs(
         query(collection(db, 'users'), where('groupId', '==', profile.groupId))
@@ -197,8 +197,8 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       });
       setPushStatusMsg(
         tokens.length > 0
-          ? `Alerta enviado para ${tokens.length} dispositivo(s) registrado(s).`
-          : 'Gatilho registrado! Os colaboradores receberão ao ativarem o sino de alertas.'
+          ? `Alerta enviado para ${tokens.length} dispositivo(s).`
+          : 'Gatilho registrado! Os colaboradores receberão ao ativarem alertas.'
       );
     } catch {
       setPushStatusMsg('Gatilho de lembrete registrado.');
@@ -214,88 +214,92 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       ref={dialogRef}
       {...({ closedby: 'any' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
       aria-labelledby={titleId}
-      className="m-0 ml-auto mt-auto sm:my-auto sm:mr-3 w-full sm:max-w-lg max-h-[92vh] sm:max-h-[94vh] rounded-t-2xl sm:rounded-2xl bg-white text-slate-900 p-0 shadow-2xl border border-slate-200 open:flex open:flex-col overflow-hidden"
+      className="full-bleed-mobile drawer-desktop rounded-none sm:rounded-l-2xl bg-white text-slate-900 p-0 shadow-2xl border-0 sm:border-l sm:border-slate-200 open:flex open:flex-col overflow-hidden"
     >
       {task && (
         <>
-          {/* Cabeçalho da Gaveta */}
+          {/* Cabeçalho Compacto Preenchendo 100% da Largura */}
           <div
-            className={`px-4 py-3.5 text-white flex items-start justify-between gap-3 shrink-0 ${
+            className={`px-3.5 py-2.5 text-white shrink-0 safe-top ${
               isGroupGlobalContext ? 'bg-[#B91C1C]' : 'bg-[#003399]'
             }`}
           >
-            <div className="flex items-start gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0 mt-0.5">
-                <DynamicTaskIcon name={task.icon} className="w-5 h-5 text-[#FFCC00]" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5 mb-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-sm bg-white/15">
-                    {task.source === 'group' ? 'Tarefa do Grupo' : 'Agenda Individual'}
-                  </span>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-white/15 whitespace-nowrap">
+                  {task.source === 'group' ? 'Grupo' : 'Individual'}
+                </span>
+                <span
+                  className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-sm whitespace-nowrap ${
+                    task.priority === 'alta'
+                      ? 'bg-[#FFCC00] text-[#003399]'
+                      : task.priority === 'media'
+                      ? 'bg-blue-200 text-blue-950'
+                      : 'bg-slate-200 text-slate-800'
+                  }`}
+                >
+                  Prioridade {task.priority}
+                </span>
+                {task.source === 'group' && (
                   <span
-                    className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-sm ${
-                      task.priority === 'alta'
-                        ? 'bg-[#FFCC00] text-[#003399]'
-                        : task.priority === 'media'
-                        ? 'bg-blue-200 text-blue-950'
-                        : 'bg-slate-200 text-slate-800'
+                    className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-sm whitespace-nowrap ${
+                      isGroupGlobalContext
+                        ? 'bg-red-950/60 text-amber-200'
+                        : 'bg-emerald-500/25 text-emerald-100'
                     }`}
                   >
-                    Prioridade {task.priority}
+                    {isGroupGlobalContext ? (
+                      <>
+                        <ShieldAlert className="w-3 h-3" aria-hidden="true" />
+                        <span>Edição Global</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                        <span>Individual Seguro</span>
+                      </>
+                    )}
                   </span>
-                </div>
-                <h1 id={titleId} className="text-base font-bold leading-snug">
-                  {task.title}
-                </h1>
+                )}
               </div>
+
+              <form method="dialog" className="shrink-0">
+                <button
+                  type="submit"
+                  aria-label="Fechar detalhes da tarefa"
+                  className="p-1 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </form>
             </div>
 
-            <form method="dialog">
-              <button
-                type="submit"
-                aria-label="Fechar detalhes da tarefa"
-                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
-              >
-                <X className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </form>
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                <DynamicTaskIcon name={task.icon} className="w-4 h-4 text-[#FFCC00]" />
+              </div>
+              <h1 id={titleId} className="text-sm sm:text-base font-extrabold leading-tight">
+                {task.title}
+              </h1>
+            </div>
           </div>
 
-          {/* Conteúdo Rolável */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {/* Aviso de Modo Admin Global vs Override Individual */}
-            {task.source === 'group' && (
-              <div
-                className={`px-3 py-2 rounded-xl text-xs flex items-center gap-2 border ${
-                  isGroupGlobalContext
-                    ? 'bg-[#FEF2F2] border-red-300 text-[#991B1B] font-semibold'
-                    : 'bg-blue-50/70 border-blue-200 text-slate-700'
-                }`}
-              >
-                <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>
-                  {isGroupGlobalContext
-                    ? 'Modo Admin Ativo: edições ou exclusão afetam todos os colaboradores do grupo.'
-                    : 'Modo Individual Seguro: concluir ou reagendar aqui altera apenas a sua própria agenda.'}
-                </span>
-              </div>
-            )}
-
-            {/* Confirmação Obrigatória "Li e estou ciente" (PRD 7) */}
+          {/* Corpo de Alta Densidade (máximo de informação visível sem rolar) */}
+          <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
+            {/* Confirmação Obrigatória "Li e estou ciente" */}
             {task.forceRead && (
               <div
-                className={`p-3.5 rounded-xl border ${
+                className={`px-3 py-2 rounded-xl border ${
                   task.readAt
                     ? 'bg-green-50 border-green-200 text-green-900'
                     : 'bg-[#FFCC00]/20 border-[#FFCC00] text-slate-900'
                 }`}
               >
                 {task.readAt ? (
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#16A34A]">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#16A34A]">
                     <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>
-                      Ciência registrada em{' '}
+                      Ciência confirmada em{' '}
                       {new Intl.DateTimeFormat('pt-BR', {
                         dateStyle: 'short',
                         timeStyle: 'short',
@@ -303,17 +307,17 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     </span>
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
-                    <div className="flex items-start gap-2">
-                      <Eye className="w-4 h-4 text-[#003399] shrink-0 mt-0.5" aria-hidden="true" />
-                      <p className="text-xs font-semibold text-slate-800">
-                        Esta atividade exige confirmação formal de leitura para auditoria da gestão.
-                      </p>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Eye className="w-4 h-4 text-[#003399] shrink-0" aria-hidden="true" />
+                      <span className="text-xs font-bold text-slate-800">
+                        Confirmação formal de leitura exigida:
+                      </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => onConfirmRead(task)}
-                      className="w-full py-2.5 px-4 rounded-xl bg-[#FFCC00] hover:brightness-95 text-[#003399] font-extrabold text-sm shadow-xs transition cursor-pointer"
+                      className="py-1.5 px-3.5 rounded-lg bg-[#FFCC00] hover:brightness-95 text-[#003399] font-extrabold text-xs shadow-2xs transition cursor-pointer shrink-0"
                     >
                       Li e estou ciente
                     </button>
@@ -322,24 +326,24 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               </div>
             )}
 
-            {/* Prazo & Status */}
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#F4F6F9] text-xs">
-              <div>
-                <span className="text-slate-500 block">Prazo programado</span>
-                <span className="font-bold text-slate-900">
+            {/* Faixa Compacta em 1 Linha: Prazo + Status */}
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#F4F6F9] border border-slate-200/70 text-xs">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-500 font-medium">Prazo:</span>
+                <span className="font-extrabold text-slate-900 whitespace-nowrap">
                   {new Intl.DateTimeFormat('pt-BR', {
                     dateStyle: 'short',
                     timeStyle: 'short',
                   }).format(task.effectiveDueDate)}
                 </span>
                 {task.isOverridden && (
-                  <span className="ml-1.5 text-[10px] font-semibold text-[#EA580C]">
-                    (Reagendado p/ você)
+                  <span className="text-[10px] font-bold text-[#EA580C] truncate">
+                    (Só p/ você)
                   </span>
                 )}
               </div>
               <span
-                className={`px-2.5 py-1 rounded-full font-bold uppercase text-[11px] ${
+                className={`px-2 py-0.5 rounded-full font-extrabold uppercase text-[10px] shrink-0 ${
                   isDone
                     ? 'bg-green-100 text-[#16A34A]'
                     : task.status === 'rescheduled'
@@ -351,24 +355,24 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               </span>
             </div>
 
-            {/* Descrição */}
+            {/* Orientações e Detalhes */}
             <div>
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">
-                orientações e detalhes
+              <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                Orientações e detalhes
               </h2>
-              <p className="text-sm text-slate-700 whitespace-pre-line leading-relaxed bg-[#F4F6F9]/60 p-3 rounded-xl border border-slate-100">
+              <div className="text-sm text-slate-800 whitespace-pre-line leading-snug bg-[#F4F6F9]/60 px-3 py-2.5 rounded-xl border border-slate-200/60">
                 {task.description || 'Sem descrição complementar.'}
-              </p>
+              </div>
             </div>
 
-            {/* Anexos Leves Clicáveis (Abertura Instantânea) */}
+            {/* Anexos Clicáveis Compactos */}
             {task.attachments && task.attachments.length > 0 && (
               <div>
-                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1.5">
-                  <Paperclip className="w-3.5 h-3.5" aria-hidden="true" />
+                <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1">
+                  <Paperclip className="w-3 h-3" aria-hidden="true" />
                   <span>Anexos ({task.attachments.length}) — toque para abrir</span>
                 </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {task.attachments.map((att, idx) => {
                     const isImg = att.type.startsWith('image/');
                     const isVid = att.type.startsWith('video/');
@@ -390,22 +394,22 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                             src={att.thumbUrl || att.url}
                             alt={att.name}
                             loading="lazy"
-                            className="w-11 h-11 rounded-lg object-cover shrink-0 bg-slate-100"
+                            className="w-9 h-9 rounded-lg object-cover shrink-0 bg-slate-100"
                           />
                         ) : (
-                          <div className="w-11 h-11 rounded-lg bg-blue-50 text-[#003399] flex items-center justify-center shrink-0">
+                          <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#003399] flex items-center justify-center shrink-0">
                             {isVid ? (
-                              <Film className="w-5 h-5" aria-hidden="true" />
+                              <Film className="w-4 h-4" aria-hidden="true" />
                             ) : isSheet ? (
-                              <FileSpreadsheet className="w-5 h-5" aria-hidden="true" />
+                              <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
                             ) : (
-                              <FileText className="w-5 h-5" aria-hidden="true" />
+                              <FileText className="w-4 h-4" aria-hidden="true" />
                             )}
                           </div>
                         )}
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-bold text-slate-800 truncate">{att.name}</p>
-                          <p className="text-[11px] text-slate-500">{formatBytes(att.size)}</p>
+                          <p className="text-[10px] text-slate-500">{formatBytes(att.size)}</p>
                         </div>
                       </button>
                     );
@@ -414,30 +418,23 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               </div>
             )}
 
-            {/* Seletor de Reagendamento sob demanda */}
+            {/* Seletor de Reagendamento Inline */}
             {showReschedulePicker && (
-              <div className="p-3 rounded-xl bg-orange-50 border border-orange-200 space-y-2.5">
+              <div className="p-2.5 rounded-xl bg-orange-50 border border-orange-200 space-y-2">
                 <label
                   htmlFor="reschedule-datetime"
                   className="block text-xs font-bold text-[#EA580C]"
                 >
-                  Novo horário / data {task.source === 'group' && !isAdminMode ? '(apenas para você)' : ''}:
+                  Nova data/hora {task.source === 'group' && !isAdminMode ? '(só para você)' : ''}:
                 </label>
-                <input
-                  id="reschedule-datetime"
-                  type="datetime-local"
-                  value={rescheduleValue}
-                  onChange={(e) => setRescheduleValue(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-orange-300 bg-white text-sm"
-                />
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowReschedulePicker(false)}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200/60 cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="reschedule-datetime"
+                    type="datetime-local"
+                    value={rescheduleValue}
+                    onChange={(e) => setRescheduleValue(e.target.value)}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-orange-300 bg-white text-xs"
+                  />
                   <button
                     type="button"
                     onClick={async () => {
@@ -445,30 +442,30 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                       await onReschedule(task, new Date(rescheduleValue));
                       setShowReschedulePicker(false);
                     }}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#EA580C] text-white text-xs font-bold cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#EA580C] text-white text-xs font-bold shrink-0 cursor-pointer"
                   >
-                    Confirmar Reagendamento
+                    Salvar
                   </button>
                 </div>
               </div>
             )}
 
-            {/* Ações Administrativas Globais (Modo Admin ou Tarefa Individual) */}
+            {/* Controles de Edição / Lembrete Push / Exclusão */}
             {(isGroupGlobalContext || task.source === 'individual') && (
-              <div className="pt-2 border-t border-slate-200 space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {onEditGlobalTask && (
                     <button
                       type="button"
                       onClick={() => onEditGlobalTask(task)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
                         isGroupGlobalContext
                           ? 'border-red-300 text-[#B91C1C] hover:bg-red-50'
                           : 'border-slate-300 text-slate-700 hover:bg-slate-50'
                       }`}
                     >
                       <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{isGroupGlobalContext ? 'Editar para o Grupo' : 'Editar Tarefa'}</span>
+                      <span>{isGroupGlobalContext ? 'Editar p/ Grupo' : 'Editar'}</span>
                     </button>
                   )}
 
@@ -476,10 +473,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     <button
                       type="button"
                       onClick={handleSendInsistentPush}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#FFCC00]/25 text-[#003399] border border-[#FFCC00] hover:bg-[#FFCC00]/40 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#FFCC00]/25 text-[#003399] border border-[#FFCC00] hover:bg-[#FFCC00]/40 cursor-pointer"
                     >
                       <BellRing className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Disparar Lembrete Agora</span>
+                      <span>Lembrete Push</span>
                     </button>
                   )}
 
@@ -487,7 +484,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => setConfirmingDelete(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-red-700 hover:bg-red-50 border border-red-200 ml-auto cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-red-700 hover:bg-red-50 border border-red-200 ml-auto cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Excluir</span>
@@ -499,61 +496,61 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmingDelete(false)}
-                        className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer"
+                        className="px-2 py-1 rounded-md text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer"
                       >
-                        Manter
+                        Cancelar
                       </button>
                       <button
                         type="button"
                         onClick={() => onDeleteTask(task)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#B91C1C] text-white cursor-pointer"
+                        className="px-2.5 py-1 rounded-md text-xs font-bold bg-[#B91C1C] text-white cursor-pointer"
                       >
-                        Confirmar Exclusão
+                        Confirmar
                       </button>
                     </div>
                   )}
                 </div>
 
                 {pushStatusMsg && (
-                  <p className="text-xs text-[#003399] font-medium bg-blue-50 px-3 py-1.5 rounded-lg">
+                  <p className="text-[11px] text-[#003399] font-semibold bg-blue-50 px-2.5 py-1 rounded-lg">
                     {pushStatusMsg}
                   </p>
                 )}
               </div>
             )}
 
-            {/* Auditoria de Leitura e Conclusão para Gestores (Admin / Master) */}
+            {/* Auditoria Compacta da Equipe (1 linha quando vazia) */}
             {task.source === 'group' &&
               (profile?.role === 'admin' || profile?.role === 'master') && (
-                <div className="pt-2 border-t border-slate-200">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Auditoria da Equipe ({auditEntries.length} interações)</span>
-                  </h2>
-                  {loadingAudit ? (
-                    <p className="text-xs text-slate-400">Carregando registros...</p>
-                  ) : auditEntries.length === 0 ? (
-                    <p className="text-xs text-slate-400">
-                      Nenhum colaborador registrou ciência ou conclusão individual ainda.
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                <div className="pt-2 border-t border-slate-100">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1">
+                      <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Auditoria da Equipe</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      {loadingAudit ? 'Carregando...' : `${auditEntries.length} interações`}
+                    </span>
+                  </div>
+
+                  {auditEntries.length > 0 && (
+                    <div className="space-y-1 max-h-32 overflow-y-auto">
                       {auditEntries.map((entry, idx) => (
                         <div
                           key={`${entry.uid || idx}`}
-                          className="flex items-center justify-between gap-2 text-xs px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70"
+                          className="flex items-center justify-between gap-2 text-xs px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/70"
                         >
                           <span className="font-semibold text-slate-700 truncate">
                             {entry.userName || entry.userEmail}
                           </span>
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1 shrink-0">
                             {entry.readAt && (
-                              <span className="px-1.5 py-0.5 rounded-sm bg-yellow-100 text-yellow-900 text-[10px] font-bold">
+                              <span className="px-1.5 py-0.2 rounded-sm bg-yellow-100 text-yellow-900 text-[10px] font-bold">
                                 Ciente
                               </span>
                             )}
                             <span
-                              className={`px-1.5 py-0.5 rounded-sm text-[10px] font-bold ${
+                              className={`px-1.5 py-0.2 rounded-sm text-[10px] font-bold ${
                                 entry.status === 'done'
                                   ? 'bg-green-100 text-[#16A34A]'
                                   : entry.status === 'rescheduled'
@@ -576,13 +573,13 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               )}
           </div>
 
-          {/* Rodapé de Ações Principais (Concluir, Reagendar, Voltar, Ir para Hoje) */}
-          <div className="px-4 py-3 bg-[#F4F6F9] border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0 safe-bottom">
-            <div className="flex items-center gap-1.5">
-              <form method="dialog">
+          {/* Rodapé Compacto em Linha Única (zero desperdício vertical) */}
+          <div className="px-2.5 py-2 bg-[#F4F6F9] border-t border-slate-200 shrink-0 safe-bottom">
+            <div className="flex items-center justify-between gap-1.5">
+              <form method="dialog" className="shrink-0">
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Voltar</span>
@@ -595,44 +592,44 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   onGoToToday();
                   onClose();
                 }}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-[#003399] hover:bg-blue-50 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-[#003399] hover:bg-blue-50 cursor-pointer whitespace-nowrap"
               >
                 <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Ir para Hoje</span>
+                <span>Hoje</span>
               </button>
+
+              {!isGroupGlobalContext && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowReschedulePicker((v) => !v)}
+                    className="inline-flex items-center justify-center gap-1 h-9 px-2.5 rounded-lg bg-orange-50 border border-orange-300 text-[#EA580C] text-xs font-bold hover:bg-orange-100 cursor-pointer whitespace-nowrap"
+                  >
+                    <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Reagendar</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={needsForceRead && !isDone}
+                    title={
+                      needsForceRead && !isDone
+                        ? 'Toque em "Li e estou ciente" antes de concluir'
+                        : undefined
+                    }
+                    onClick={() => onToggleDone(task)}
+                    className={`flex-1 inline-flex items-center justify-center gap-1 h-9 px-3 rounded-lg text-xs font-extrabold transition cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                      isDone
+                        ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
+                        : 'bg-[#16A34A] text-white hover:brightness-105 shadow-2xs'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isDone ? 'Reabrir' : 'Concluir'}</span>
+                  </button>
+                </>
+              )}
             </div>
-
-            {!isGroupGlobalContext && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowReschedulePicker((v) => !v)}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-orange-50 border border-orange-300 text-[#EA580C] text-xs font-bold hover:bg-orange-100 cursor-pointer"
-                >
-                  <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Reagendar</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={needsForceRead && !isDone}
-                  title={
-                    needsForceRead && !isDone
-                      ? 'Clique em "Li e estou ciente" acima antes de concluir'
-                      : undefined
-                  }
-                  onClick={() => onToggleDone(task)}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer disabled:opacity-50 ${
-                    isDone
-                      ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
-                      : 'bg-[#16A34A] text-white hover:brightness-105 shadow-xs'
-                  }`}
-                >
-                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                  <span>{isDone ? 'Reabrir' : 'Concluir'}</span>
-                </button>
-              </div>
-            )}
           </div>
         </>
       )}

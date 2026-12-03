@@ -636,24 +636,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
-      <main className="max-w-5xl mx-auto px-3 pt-3 pb-20 space-y-2.5">
-        {/* Estrutura de 2 Abas (GRUPO vs INDIVIDUAL) */}
-        <div className="grid grid-cols-2 gap-2 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
+      <main className="max-w-5xl mx-auto px-2.5 pt-2 pb-16 space-y-2">
+        {/* Estrutura Compacta de 2 Abas (GRUPO vs INDIVIDUAL) */}
+        <div className="grid grid-cols-2 gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
           <button
             type="button"
             onClick={() => {
               setActiveTab('group');
               if (activeSmartFilter?.targetTab === 'individual') setActiveSmartFilter(null);
             }}
-            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
               activeTab === 'group'
                 ? isAdminMode
-                  ? 'bg-[#B91C1C] text-white shadow-xs'
-                  : 'bg-[#003399] text-white shadow-xs'
+                  ? 'bg-[#B91C1C] text-white shadow-2xs'
+                  : 'bg-[#003399] text-white shadow-2xs'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <Users className="w-4 h-4" aria-hidden="true" />
+            <Users className="w-3.5 h-3.5" aria-hidden="true" />
             <span>GRUPO</span>
             {groupDayPendingCount > 0 && (
               <span
@@ -674,13 +674,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
               setActiveTab('individual');
               if (activeSmartFilter?.targetTab === 'group') setActiveSmartFilter(null);
             }}
-            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
               activeTab === 'individual'
-                ? 'bg-[#003399] text-white shadow-xs'
+                ? 'bg-[#003399] text-white shadow-2xs'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <User className="w-4 h-4" aria-hidden="true" />
+            <User className="w-3.5 h-3.5" aria-hidden="true" />
             <span>INDIVIDUAL</span>
             {individualDayPendingCount > 0 && (
               <span
@@ -770,17 +770,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
         )}
       </main>
 
-      {/* Botões Flutuantes (FAB Amarelo Destaque #FFCC00 — IA + Nova Tarefa) */}
+      {/* Botões Flutuantes Compactos (FAB Amarelo Destaque #FFCC00 — IA + Nova Tarefa) */}
       <div
-        style={{ bottom: 'max(1.25rem, calc(env(safe-area-inset-bottom, 0px) + 1rem))' }}
-        className="fixed right-4 z-20 flex items-center gap-2"
+        style={{ bottom: 'max(0.75rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem))' }}
+        className="fixed right-3 z-20 flex items-center gap-1.5"
       >
         <button
           type="button"
           onClick={openBlankTaskModal}
           aria-label="Criar nova tarefa manualmente"
           title="Nova Tarefa Manual"
-          className={`w-11 h-11 rounded-full text-white shadow-lg flex items-center justify-center transition cursor-pointer ${
+          className={`w-10 h-10 rounded-full text-white shadow-lg flex items-center justify-center transition cursor-pointer ${
             isAdminMode ? 'bg-[#B91C1C] hover:bg-red-800' : 'bg-[#003399] hover:bg-[#0044CC]'
           }`}
         >
@@ -792,13 +792,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
           onClick={() => {
             setFormOpen(false);
             setSelectedTaskId(null);
-            // Abre o Assistente de IA no modo Criação por Voz/Texto
             setAiDirectOpen(true);
           }}
           aria-label="Abrir Assistente de Inteligência Artificial para criar ou filtrar tarefas"
-          className="h-12 px-4 rounded-full bg-[#FFCC00] hover:brightness-95 text-[#003399] font-extrabold text-xs sm:text-sm shadow-xl flex items-center gap-2 border border-amber-300 transition cursor-pointer"
+          className="h-10 px-3.5 rounded-full bg-[#FFCC00] hover:brightness-95 text-[#003399] font-extrabold text-xs shadow-xl flex items-center gap-1.5 border border-amber-300 transition cursor-pointer"
         >
-          <Sparkles className="w-4 h-4" aria-hidden="true" />
+          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
           <span>IA / Voz</span>
         </button>
       </div>

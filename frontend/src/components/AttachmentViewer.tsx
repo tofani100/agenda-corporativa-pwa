@@ -253,7 +253,7 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
       ref={dialogRef}
       {...({ closedby: 'any' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
       aria-labelledby={titleId}
-      className="m-auto w-[96vw] max-w-4xl max-h-[92vh] rounded-2xl bg-slate-950 text-white p-0 shadow-2xl border border-white/15 open:flex open:flex-col overflow-hidden"
+      className="full-bleed-mobile sm:m-auto sm:w-[94vw] sm:max-w-4xl sm:h-auto sm:max-h-[92dvh] rounded-none sm:rounded-2xl bg-slate-950 text-white p-0 shadow-2xl border-0 sm:border sm:border-white/15 open:flex open:flex-col overflow-hidden"
     >
       {attachment && (
         <>

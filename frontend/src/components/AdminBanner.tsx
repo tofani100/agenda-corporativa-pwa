@@ -11,11 +11,11 @@ export const AdminBanner: React.FC = () => {
     <div
       role="status"
       aria-live="polite"
-      className="sticky top-0 z-40 w-full bg-[#991B1B] border-b border-red-400/50 text-white px-3 py-1.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold tracking-wide shadow-sm safe-top"
+      className="sticky top-0 z-40 w-full h-7 bg-[#991B1B] border-b border-red-400/50 text-white px-2.5 flex items-center justify-center gap-1.5 text-[11px] font-extrabold tracking-wide shadow-2xs safe-top"
     >
-      <AlertOctagon className="w-4 h-4 text-[#FFCC00] shrink-0" aria-hidden="true" />
-      <span className="text-center">
-        MODO ADMINISTRADOR ATIVO — Alterações impactam todo o grupo
+      <AlertOctagon className="w-3.5 h-3.5 text-[#FFCC00] shrink-0" aria-hidden="true" />
+      <span className="truncate whitespace-nowrap">
+        MODO ADMIN ATIVO — Alterações impactam todo o grupo
       </span>
     </div>
   );

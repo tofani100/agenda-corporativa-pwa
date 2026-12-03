@@ -208,7 +208,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       ref={dialogRef}
       {...({ closedby: 'closerequest' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
       aria-labelledby={titleId}
-      className="m-auto w-[95vw] max-w-lg max-h-[92vh] rounded-2xl bg-white text-slate-900 p-0 shadow-2xl border border-slate-200 open:flex open:flex-col overflow-hidden"
+      className="full-bleed-mobile modal-desktop rounded-none sm:rounded-2xl bg-white text-slate-900 p-0 shadow-2xl border-0 sm:border sm:border-slate-200 open:flex open:flex-col overflow-hidden"
     >
       <div
         className={`px-4 py-3 text-white flex items-center justify-between shrink-0 ${
