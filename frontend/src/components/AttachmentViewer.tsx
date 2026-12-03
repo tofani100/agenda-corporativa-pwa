@@ -160,32 +160,51 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
     };
   }, [attachment, isPdf]);
 
-  // Renderiza página atual do PDF no canvas
+  // Renderiza TODAS as páginas empilhadas verticalmente (rolagem natural, sem setas)
+  const pagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const [pdfZoomed, setPdfZoomed] = useState<boolean>(false);
+
   useEffect(() => {
-    if (!pdfDoc || !pdfCanvasRef.current) return;
+    const container = pagesContainerRef.current;
+    if (!pdfDoc || !container) return;
     let cancelled = false;
+    container.innerHTML = '';
+
+    const availableWidth = Math.max(280, container.clientWidth - 8);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
 
     (async () => {
-      try {
-        const page = await pdfDoc.getPage(pdfPage);
-        if (cancelled || !pdfCanvasRef.current) return;
-        const viewport = page.getViewport({ scale: pdfScale });
-        const canvas = pdfCanvasRef.current;
-        const context = canvas.getContext('2d');
-        if (!context) return;
+      for (let n = 1; n <= pdfDoc.numPages; n++) {
+        if (cancelled) return;
+        try {
+          const page = await pdfDoc.getPage(n);
+          if (cancelled) return;
+          const base = page.getViewport({ scale: 1 });
+          const fitScale = (availableWidth / base.width) * (pdfZoomed ? 1.8 : 1);
+          const viewport = page.getViewport({ scale: fitScale * dpr });
 
-        canvas.height = viewport.height;
-        canvas.width = viewport.width;
-        await page.render({ canvasContext: context, viewport }).promise;
-      } catch {
-        // Ignora cancelamento de renderização ao trocar página rápido
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.floor(viewport.width);
+          canvas.height = Math.floor(viewport.height);
+          canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
+          canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
+          canvas.setAttribute('aria-label', `Página ${n} de ${pdfDoc.numPages}`);
+          canvas.className = 'block mx-auto mb-2 bg-white rounded-md shadow-md';
+          container.appendChild(canvas);
+
+          const ctx = canvas.getContext('2d');
+          if (!ctx) continue;
+          await page.render({ canvasContext: ctx, viewport }).promise;
+        } catch {
+          // continua para a próxima página
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, pdfPage, pdfScale]);
+  }, [pdfDoc, pdfZoomed]);
 
   // Carrega planilha XLSX/CSV sob demanda
   useEffect(() => {
@@ -319,7 +338,11 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
           </div>
 
           {/* Corpo do Visualizador */}
-          <div className="flex-1 overflow-auto flex flex-col items-center justify-center p-3 min-h-[50vh] bg-slate-950">
+          <div
+            className={`flex-1 overflow-y-auto flex flex-col items-center p-2 sm:p-3 min-h-[50vh] bg-slate-950 ${
+              isPdf || isSpreadsheet ? 'justify-start' : 'justify-center'
+            }`}
+          >
             {loadingAsset && (
               <div className="flex flex-col items-center gap-2 py-12 text-slate-300">
                 <Loader2 className="w-7 h-7 animate-spin text-[#FFCC00]" aria-hidden="true" />
@@ -364,46 +387,24 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
 
             {/* 3. Visualizador Inline Leve de PDF (pdf.js sob demanda) */}
             {isPdf && !loadingAsset && (
-              <div className="w-full flex flex-col items-center gap-3">
+              <div className="w-full flex flex-col items-center gap-2">
                 {pdfDoc ? (
                   <>
-                    <div className="flex items-center gap-2 bg-slate-900 px-3 py-1.5 rounded-full border border-white/10 text-xs">
+                    <div className="sticky top-0 z-10 flex items-center gap-2 bg-slate-900/95 px-3 py-1 rounded-full border border-white/10 text-xs">
+                      <span>{pdfTotalPages} página(s) — role para ler</span>
                       <button
                         type="button"
-                        disabled={pdfPage <= 1}
-                        onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
-                        aria-label="Página anterior do PDF"
-                        className="p-1 disabled:opacity-40 cursor-pointer"
-                      >
-                        <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                      <span>
-                        Pág. {pdfPage} de {pdfTotalPages}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={pdfPage >= pdfTotalPages}
-                        onClick={() => setPdfPage((p) => Math.min(pdfTotalPages, p + 1))}
-                        aria-label="Próxima página do PDF"
-                        className="p-1 disabled:opacity-40 cursor-pointer"
-                      >
-                        <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPdfScale((s) => (s >= 2 ? 1.1 : +(s + 0.35).toFixed(2)))}
+                        onClick={() => setPdfZoomed((z) => !z)}
                         aria-label="Alternar zoom do PDF"
                         className="px-2 py-0.5 rounded-sm bg-white/10 hover:bg-white/20 cursor-pointer"
                       >
-                        Zoom {Math.round(pdfScale * 100)}%
+                        {pdfZoomed ? 'Ajustar à tela' : 'Ampliar'}
                       </button>
                     </div>
-                    <div className="w-full overflow-auto flex justify-center">
-                      <canvas
-                        ref={pdfCanvasRef}
-                        className="rounded-lg shadow-lg bg-white max-w-full h-auto"
-                      />
-                    </div>
+                    <div
+                      ref={pagesContainerRef}
+                      className={`w-full ${pdfZoomed ? 'overflow-x-auto' : ''}`}
+                    />
                   </>
                 ) : (
                   <div className="text-center py-8 px-4">
