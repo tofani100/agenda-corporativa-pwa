@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "agenda-pernam-dev",
+    "dev": "agenda-pernam-dev",
+    "prod": "agenda-pernam-prod"
+  }
+}

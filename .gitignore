@@ -1,0 +1,10 @@
+node_modules/
+**/node_modules/
+frontend/dist/
+backend-cloud-run/dist/
+.firebase/
+.env
+.env.local
+*.log
+.DS_Store
+Thumbs.db

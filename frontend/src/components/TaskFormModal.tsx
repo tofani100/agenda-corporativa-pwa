@@ -1,0 +1,506 @@
+import React, { useEffect, useId, useRef, useState } from 'react';
+import {
+  X,
+  Upload,
+  Trash2,
+  Loader2,
+  Sparkles,
+  Eye,
+  BellRing,
+} from 'lucide-react';
+import {
+  AttachmentMeta,
+  DisplayTask,
+  TaskPriority,
+  TaskTab,
+} from '../types';
+import { TASK_ICON_OPTIONS, DynamicTaskIcon } from '../utils/lucideIconMap';
+import { processAndUploadAttachment } from '../services/imageCompressor';
+import { useAdminMode } from '../contexts/AdminModeContext';
+import { useAuth } from '../contexts/AuthContext';
+
+export interface TaskFormDraft {
+  id?: string;
+  targetTab: TaskTab;
+  title: string;
+  description: string;
+  icon: string;
+  dueDateIso: string;
+  priority: TaskPriority;
+  forceRead: boolean;
+  reminderOffsetsMin: number[]; // ex: [-60, 0, 30] => 1h antes, no horário, +30min atraso
+  attachments: AttachmentMeta[];
+}
+
+interface TaskFormModalProps {
+  open: boolean;
+  initialDraft: TaskFormDraft | null;
+  onClose: () => void;
+  onSave: (draft: TaskFormDraft) => Promise<void>;
+}
+
+function isoToDateTimeLocal(iso: string): string {
+  const d = iso ? new Date(iso) : new Date();
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${safe.getFullYear()}-${pad(safe.getMonth() + 1)}-${pad(safe.getDate())}T${pad(
+    safe.getHours()
+  )}:${pad(safe.getMinutes())}`;
+}
+
+export function displayTaskToDraft(task: DisplayTask): TaskFormDraft {
+  return {
+    id: task.id,
+    targetTab: task.source,
+    title: task.title,
+    description: task.description,
+    icon: task.icon || 'ClipboardCheck',
+    dueDateIso: task.baseDueDate.toISOString(),
+    priority: task.priority,
+    forceRead: task.forceRead,
+    reminderOffsetsMin: task.reminders.length > 0 ? [-60, 0] : [],
+    attachments: task.attachments || [],
+  };
+}
+
+export const TaskFormModal: React.FC<TaskFormModalProps> = ({
+  open,
+  initialDraft,
+  onClose,
+  onSave,
+}) => {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const titleId = useId();
+  const { profile } = useAuth();
+  const {
+    isAdminMode,
+    canCreateGroupTask,
+    canDemandForceReadAndInsistentReminders,
+  } = useAdminMode();
+
+  const [targetTab, setTargetTab] = useState<TaskTab>('individual');
+  const [title, setTitle] = useState<string>('');
+  const [description, setDescription] = useState<string>('');
+  const [icon, setIcon] = useState<string>('ClipboardCheck');
+  const [dueLocal, setDueLocal] = useState<string>(isoToDateTimeLocal(new Date().toISOString()));
+  const [priority, setPriority] = useState<TaskPriority>('media');
+  const [forceRead, setForceRead] = useState<boolean>(false);
+  const [reminderOffsets, setReminderOffsets] = useState<number[]>([]);
+  const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
+
+  const [uploading, setUploading] = useState<boolean>(false);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (open && initialDraft) {
+      const allowedTab =
+        initialDraft.targetTab === 'group' && canCreateGroupTask
+          ? 'group'
+          : initialDraft.targetTab === 'group' && !canCreateGroupTask
+          ? 'individual'
+          : initialDraft.targetTab;
+
+      setTargetTab(allowedTab);
+      setTitle(initialDraft.title);
+      setDescription(initialDraft.description);
+      setIcon(initialDraft.icon || 'ClipboardCheck');
+      setDueLocal(isoToDateTimeLocal(initialDraft.dueDateIso));
+      setPriority(initialDraft.priority || 'media');
+      setForceRead(
+        canDemandForceReadAndInsistentReminders ? Boolean(initialDraft.forceRead) : false
+      );
+      setReminderOffsets(
+        canDemandForceReadAndInsistentReminders ? initialDraft.reminderOffsetsMin || [] : []
+      );
+      setAttachments(initialDraft.attachments || []);
+      setErrorMsg(null);
+
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [open, initialDraft, canCreateGroupTask, canDemandForceReadAndInsistentReminders]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const handleClose = () => {
+      dialog.returnValue = '';
+      onClose();
+    };
+    dialog.addEventListener('close', handleClose);
+    return () => dialog.removeEventListener('close', handleClose);
+  }, [onClose]);
+
+  const toggleReminderOffset = (offsetMin: number) => {
+    setReminderOffsets((prev) =>
+      prev.includes(offsetMin) ? prev.filter((o) => o !== offsetMin) : [...prev, offsetMin]
+    );
+  };
+
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0 || !profile) return;
+
+    setUploading(true);
+    setErrorMsg(null);
+    try {
+      const uploaded: AttachmentMeta[] = [];
+      for (const file of files) {
+        const meta = await processAndUploadAttachment(file, profile.groupId);
+        uploaded.push(meta);
+      }
+      setAttachments((prev) => [...prev, ...uploaded].slice(0, 10));
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erro ao otimizar/enviar anexo.');
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) {
+      setErrorMsg('Informe o título da tarefa.');
+      return;
+    }
+
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      const parsedDue = new Date(dueLocal);
+      await onSave({
+        id: initialDraft?.id,
+        targetTab,
+        title: title.trim(),
+        description: description.trim(),
+        icon,
+        dueDateIso: Number.isNaN(parsedDue.getTime())
+          ? new Date().toISOString()
+          : parsedDue.toISOString(),
+        priority,
+        forceRead: targetTab === 'group' && canDemandForceReadAndInsistentReminders ? forceRead : false,
+        reminderOffsetsMin:
+          targetTab === 'group' && canDemandForceReadAndInsistentReminders
+            ? reminderOffsets
+            : [],
+        attachments,
+      });
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Não foi possível salvar a tarefa.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const isEditing = Boolean(initialDraft?.id);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      {...({ closedby: 'closerequest' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
+      aria-labelledby={titleId}
+      className="m-auto w-[95vw] max-w-lg max-h-[92vh] rounded-2xl bg-white text-slate-900 p-0 shadow-2xl border border-slate-200 open:flex open:flex-col overflow-hidden"
+    >
+      <div
+        className={`px-4 py-3 text-white flex items-center justify-between shrink-0 ${
+          isAdminMode && targetTab === 'group' ? 'bg-[#B91C1C]' : 'bg-[#003399]'
+        }`}
+      >
+        <h1 id={titleId} className="text-base font-bold flex items-center gap-2">
+          <Sparkles className="w-4 h-4 text-[#FFCC00]" aria-hidden="true" />
+          <span>{isEditing ? 'Editar Tarefa' : 'Confirmar Tarefa'}</span>
+        </h1>
+        <form method="dialog">
+          <button
+            type="submit"
+            aria-label="Fechar formulário de tarefa"
+            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </form>
+      </div>
+
+      <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 space-y-3.5">
+        {errorMsg && (
+          <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Destino: Grupo vs Individual */}
+        {!isEditing && (
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F4F6F9]">
+            <button
+              type="button"
+              onClick={() => setTargetTab('individual')}
+              className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                targetTab === 'individual'
+                  ? 'bg-[#003399] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Agenda Individual
+            </button>
+            <button
+              type="button"
+              disabled={!canCreateGroupTask}
+              onClick={() => canCreateGroupTask && setTargetTab('group')}
+              title={
+                !canCreateGroupTask
+                  ? 'Ative o Modo Admin (ou solicite permissão de postagem) para publicar no Grupo'
+                  : undefined
+              }
+              className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-45 ${
+                targetTab === 'group'
+                  ? isAdminMode
+                    ? 'bg-[#B91C1C] text-white shadow-xs'
+                    : 'bg-[#003399] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Grupo ({profile?.groupId || 'Loja'})
+            </button>
+          </div>
+        )}
+
+        {/* Título */}
+        <div>
+          <label htmlFor="task-title" className="block text-xs font-bold text-slate-700 mb-1">
+            Título da Atividade *
+          </label>
+          <input
+            id="task-title"
+            type="text"
+            required
+            maxLength={140}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Ex: Conferir precificação do setor de Lar"
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
+          />
+        </div>
+
+        {/* Prazo e Prioridade */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="task-due" className="block text-xs font-bold text-slate-700 mb-1">
+              Data e Horário *
+            </label>
+            <input
+              id="task-due"
+              type="datetime-local"
+              required
+              value={dueLocal}
+              onChange={(e) => setDueLocal(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="task-priority" className="block text-xs font-bold text-slate-700 mb-1">
+              Prioridade
+            </label>
+            <select
+              id="task-priority"
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as TaskPriority)}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:outline-none focus:border-[#0044CC]"
+            >
+              <option value="alta">Alta (Urgente)</option>
+              <option value="media">Média (Rotina)</option>
+              <option value="baixa">Baixa</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Ícone da Atividade */}
+        <div>
+          <label htmlFor="task-icon" className="block text-xs font-bold text-slate-700 mb-1">
+            Ícone da Operação
+          </label>
+          <div className="flex items-center gap-2">
+            <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#003399] flex items-center justify-center shrink-0">
+              <DynamicTaskIcon name={icon} className="w-5 h-5" />
+            </div>
+            <select
+              id="task-icon"
+              value={icon}
+              onChange={(e) => setIcon(e.target.value)}
+              className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+            >
+              {TASK_ICON_OPTIONS.map((opt) => (
+                <option key={opt.name} value={opt.name}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Descrição */}
+        <div>
+          <label htmlFor="task-desc" className="block text-xs font-bold text-slate-700 mb-1">
+            Descrição / Instruções
+          </label>
+          <textarea
+            id="task-desc"
+            rows={3}
+            maxLength={3000}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Detalhes opcionais, metas ou orientações para execução..."
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
+          />
+        </div>
+
+        {/* Garantias de Execução p/ Gestores (Exigir Ciente + Lembretes Insistentes) */}
+        {targetTab === 'group' && canDemandForceReadAndInsistentReminders && (
+          <div className="p-3 rounded-xl bg-amber-50/80 border border-[#FFCC00] space-y-2.5">
+            <label
+              htmlFor="force-read-check"
+              className="flex items-center gap-2 text-xs font-bold text-slate-900 cursor-pointer"
+            >
+              <input
+                id="force-read-check"
+                type="checkbox"
+                checked={forceRead}
+                onChange={(e) => setForceRead(e.target.checked)}
+                className="w-4 h-4 accent-[#003399]"
+              />
+              <Eye className="w-4 h-4 text-[#003399]" aria-hidden="true" />
+              <span>Exigir confirmação "Li e estou ciente" (Banner fixo no topo)</span>
+            </label>
+
+            <div>
+              <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1 mb-1.5">
+                <BellRing className="w-3.5 h-3.5 text-[#003399]" aria-hidden="true" />
+                Lembretes Insistentes Push (FCM):
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { offset: -60, label: '1h antes' },
+                  { offset: 0, label: 'No horário' },
+                  { offset: 30, label: 'Alerta de atraso (+30m)' },
+                ].map((item) => {
+                  const active = reminderOffsets.includes(item.offset);
+                  return (
+                    <button
+                      key={item.offset}
+                      type="button"
+                      onClick={() => toggleReminderOffset(item.offset)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                        active
+                          ? 'bg-[#003399] text-white border-[#003399]'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Upload de Anexos Leves (WebP automático + PDFs + Vídeos + Planilhas) */}
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-xs font-bold text-slate-700">
+              Anexos Leves (Fotos → WebP auto, PDF/Planilha ≤10MB, Vídeo ≤25MB)
+            </span>
+          </div>
+
+          <label
+            htmlFor="attachment-input"
+            className="flex items-center justify-center gap-2 w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-slate-300 hover:border-[#0044CC] bg-[#F4F6F9] text-xs font-bold text-[#003399] cursor-pointer transition"
+          >
+            {uploading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                <span>Comprimindo WebP e enviando para o Cloud Storage...</span>
+              </>
+            ) : (
+              <>
+                <Upload className="w-4 h-4" aria-hidden="true" />
+                <span>Adicionar Foto, PDF, Planilha ou Vídeo</span>
+              </>
+            )}
+            <input
+              id="attachment-input"
+              type="file"
+              multiple
+              accept="image/*,video/*,.pdf,.xlsx,.xls,.csv,.doc,.docx"
+              onChange={handleFilesSelected}
+              disabled={uploading}
+              className="sr-only"
+            />
+          </label>
+
+          {attachments.length > 0 && (
+            <div className="mt-2 space-y-1.5">
+              {attachments.map((att, idx) => (
+                <div
+                  key={`${att.url}-${idx}`}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-100 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {att.thumbUrl && (
+                      <img
+                        src={att.thumbUrl}
+                        alt=""
+                        className="w-7 h-7 rounded-sm object-cover shrink-0"
+                      />
+                    )}
+                    <span className="font-semibold truncate">{att.name}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    aria-label={`Remover anexo ${att.name}`}
+                    className="p-1 text-red-600 hover:bg-red-100 rounded-sm cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="pt-2 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={saving || uploading}
+            className={`px-5 py-2.5 rounded-xl text-xs font-extrabold text-white shadow-sm transition cursor-pointer disabled:opacity-50 ${
+              isAdminMode && targetTab === 'group'
+                ? 'bg-[#B91C1C] hover:bg-red-800'
+                : 'bg-[#003399] hover:bg-[#0044CC]'
+            }`}
+          >
+            {saving ? 'Salvando...' : isEditing ? 'Salvar Alterações' : 'Confirmar em 1 Toque'}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+};

@@ -1,0 +1,169 @@
+import React from 'react';
+import {
+  Check,
+  Paperclip,
+  Clock,
+  AlertCircle,
+  Eye,
+  RotateCcw,
+} from 'lucide-react';
+import { DisplayTask } from '../types';
+import { DynamicTaskIcon } from '../utils/lucideIconMap';
+import { useAdminMode } from '../contexts/AdminModeContext';
+
+interface TaskRowProps {
+  task: DisplayTask;
+  onToggleDone: (task: DisplayTask) => void;
+  onSelectTask: (task: DisplayTask) => void;
+}
+
+export const TaskRow: React.FC<TaskRowProps> = ({
+  task,
+  onToggleDone,
+  onSelectTask,
+}) => {
+  const { isAdminMode } = useAdminMode();
+
+  const now = new Date();
+  const isDone = task.status === 'done';
+  const isOverdue = !isDone && task.effectiveDueDate.getTime() < now.getTime();
+  const isRescheduled = task.status === 'rescheduled';
+  const needsForceRead = task.forceRead && !task.readAt;
+  const hasAttachments = task.attachments && task.attachments.length > 0;
+
+  const timeFormatted = new Intl.DateTimeFormat('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(task.effectiveDueDate);
+
+  const isGlobalAdminRow = isAdminMode && task.source === 'group';
+
+  // Cores Semânticas Auxiliares (PRD 2.1):
+  // Verde (#16A34A) concluído | Laranja (#EA580C) reagendado/atrasado | Cinza (#64748B) pendente
+  const statusColor = isDone
+    ? 'text-[#16A34A]'
+    : isOverdue || isRescheduled
+    ? 'text-[#EA580C]'
+    : 'text-[#64748B]';
+
+  return (
+    <div
+      onClick={() => onSelectTask(task)}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelectTask(task);
+        }
+      }}
+      className={`group flex items-center gap-2.5 px-3 min-h-[52px] py-1.5 bg-white border rounded-xl transition cursor-pointer select-none ${
+        isGlobalAdminRow
+          ? 'border-red-300 hover:border-[#B91C1C] bg-white/95'
+          : needsForceRead
+          ? 'border-[#FFCC00] ring-1 ring-[#FFCC00]/60'
+          : isDone
+          ? 'border-slate-200/80 opacity-80'
+          : 'border-slate-200 hover:border-[#0044CC]/50 shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
+      }`}
+    >
+      {/* 1. [Checkbox] */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (needsForceRead && !isDone) {
+            // Se exigir "Li e estou ciente" antes, abre a gaveta para confirmar leitura
+            onSelectTask(task);
+            return;
+          }
+          onToggleDone(task);
+        }}
+        aria-label={isDone ? `Reabrir tarefa ${task.title}` : `Concluir tarefa ${task.title}`}
+        className={`w-6 h-6 rounded-md border-2 flex items-center justify-center shrink-0 transition cursor-pointer ${
+          isDone
+            ? 'bg-[#16A34A] border-[#16A34A] text-white'
+            : isGlobalAdminRow
+            ? 'border-red-400 hover:border-[#B91C1C] bg-red-50/50'
+            : 'border-slate-300 hover:border-[#003399] bg-white'
+        }`}
+      >
+        {isDone && <Check className="w-3.5 h-3.5 stroke-[3]" aria-hidden="true" />}
+      </button>
+
+      {/* 2. [Ícone da Atividade / Anexo] */}
+      <div
+        className={`relative w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+          isDone
+            ? 'bg-green-50 text-[#16A34A]'
+            : task.priority === 'alta'
+            ? 'bg-[#FFCC00]/25 text-[#003399]'
+            : isGlobalAdminRow
+            ? 'bg-red-50 text-[#B91C1C]'
+            : 'bg-slate-100 text-[#003399]'
+        }`}
+      >
+        <DynamicTaskIcon name={task.icon} className="w-4 h-4" aria-hidden="true" />
+        {hasAttachments && (
+          <span
+            title={`${task.attachments.length} anexo(s)`}
+            className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-[#003399] text-white flex items-center justify-center shadow-xs"
+          >
+            <Paperclip className="w-2.5 h-2.5" aria-hidden="true" />
+          </span>
+        )}
+      </div>
+
+      {/* 3. [Título truncado em 1 linha] */}
+      <div className="flex-1 min-w-0">
+        <p
+          className={`text-sm font-semibold truncate ${
+            isDone ? 'line-through text-slate-400' : 'text-slate-900'
+          }`}
+        >
+          {task.title}
+        </p>
+      </div>
+
+      {/* 4. [Horário / Prazo] */}
+      <div className={`flex items-center gap-1 text-xs font-semibold shrink-0 ${statusColor}`}>
+        {isRescheduled ? (
+          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+        ) : (
+          <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+        )}
+        <span>{timeFormatted}</span>
+      </div>
+
+      {/* 5. [Indicador de Status / Anexo / Urgência] */}
+      <div className="flex items-center gap-1 shrink-0">
+        {needsForceRead && (
+          <span
+            title="Confirmação de leitura obrigatória"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-sm bg-[#FFCC00] text-[#003399] text-[10px] font-extrabold uppercase"
+          >
+            <Eye className="w-3 h-3" aria-hidden="true" />
+            <span className="hidden sm:inline">Ciente</span>
+          </span>
+        )}
+
+        {!isDone && task.priority === 'alta' && !needsForceRead && (
+          <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-[#FFCC00] text-[#003399] text-[10px] font-extrabold uppercase">
+            Alta
+          </span>
+        )}
+
+        {isDone ? (
+          <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" title="Concluída" />
+        ) : isOverdue || isRescheduled ? (
+          <AlertCircle
+            className="w-4 h-4 text-[#EA580C]"
+            aria-label={isOverdue ? 'Atrasada' : 'Reagendada'}
+          />
+        ) : (
+          <span className="w-2 h-2 rounded-full bg-[#64748B]/50" title="Pendente" />
+        )}
+      </div>
+    </div>
+  );
+};

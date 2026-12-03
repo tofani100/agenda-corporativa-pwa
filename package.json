@@ -1,0 +1,14 @@
+{
+  "name": "agenda-corporativa-pwa-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "build:dev": "npm --prefix frontend run build:dev",
+    "build:prod": "npm --prefix frontend run build:prod",
+    "deploy:dev": "node scripts/deploy.mjs dev",
+    "deploy:prod": "node scripts/deploy.mjs prod",
+    "deploy:cloudrun": "node scripts/deploy-cloud-run.mjs"
+  }
+}

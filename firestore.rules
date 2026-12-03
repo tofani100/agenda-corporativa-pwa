@@ -1,0 +1,578 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Agenda Corporativa Pernambucanas (PWA)
+// ===============================================================
+//
+// This security rules file enforces strict whitelist RBAC, group isolation,
+// schema/type validation, immutability, and payload size bounds across:
+//
+// 1. Collection: /authorized_users/{email}
+//    Document ID: lowercase user email address
+//    Fields:
+//      - role: string (required, 'master' | 'admin' | 'user')
+//      - canPostToGroup: bool (required)
+//      - groupId: string (required, 1..100 chars)
+//      - active: bool (required)
+//      - createdAt: timestamp (optional on legacy bootstrap, immutable once set)
+//      - updatedAt: timestamp (optional)
+//      - email: string (optional, must match lowercase doc ID)
+//      - name / displayName: string (optional, <= 150 chars)
+//      - createdBy / updatedBy: string (optional, <= 254 chars)
+//
+// 2. Collection: /users/{uid}
+//    Document ID: Firebase Auth UID
+//    Fields:
+//      - name: string (required, <= 150 chars)
+//      - email: string (required, valid email <= 254 chars)
+//      - photoURL: string | null (optional, http/https URL <= 2048 chars)
+//      - role: string (required, 'master' | 'admin' | 'user', RBAC-locked)
+//      - canPostToGroup: bool (required, RBAC-locked)
+//      - groupId: string (required, 1..100 chars, RBAC-locked)
+//      - fcmTokens: list<string> (optional, <= 15 tokens, each 1..1024 chars)
+//      - active: bool (optional)
+//      - uid: string (optional, must match path {uid})
+//      - createdAt: timestamp (optional, immutable once set)
+//      - updatedAt / lastLoginAt: timestamp (optional)
+//
+// 3. Subcollection: /users/{uid}/task_overrides/{taskId}
+//    (Also queried via collectionGroup 'task_overrides' by Admin/Master)
+//    Document ID: {groupTaskId}
+//    Fields:
+//      - status: string (optional, 'pending' | 'done' | 'rescheduled')
+//      - customDueDate: timestamp | null (optional)
+//      - readAt: timestamp | null (optional)
+//      - completedAt: timestamp | null (optional)
+//      - createdAt: timestamp | null (optional, immutable once set)
+//      - updatedAt: timestamp | null (optional)
+//      - taskId / groupTaskId: string (optional, must match path {taskId})
+//      - groupId: string (optional, must match user's groupId)
+//      - uid / userId: string (optional, must match path {uid})
+//      - userEmail: string (optional, must match user's lowercase email)
+//      - userName: string (optional, <= 150 chars)
+//
+// 4. Subcollection: /users/{uid}/individual_tasks/{taskId}
+//    Document ID: auto-generated or UUID taskId
+//    Fields:
+//      - title: string (required, 1..300 chars)
+//      - description: string | null (optional, <= 5000 chars)
+//      - icon: string | null (optional, <= 64 chars)
+//      - dueDate: timestamp (required)
+//      - customDueDate: timestamp | null (optional)
+//      - priority: string (required, 'alta' | 'media' | 'baixa')
+//      - status: string (required, 'pending' | 'done' | 'rescheduled')
+//      - forceRead: bool (optional)
+//      - reminders: list (optional, <= 10 items)
+//      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
+//      - completedAt: timestamp | null (optional)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp | null (optional)
+//      - uid / createdBy: string (optional, must match path {uid}, immutable)
+//
+// 5. Collection: /group_tasks/{taskId}
+//    Document ID: auto-generated or UUID taskId
+//    Fields:
+//      - groupId: string (required, 1..100 chars, immutable, must match user's group)
+//      - title: string (required, 1..300 chars)
+//      - description: string | null (optional, <= 5000 chars)
+//      - icon: string | null (optional, <= 64 chars)
+//      - dueDate: timestamp (required)
+//      - priority: string (required, 'alta' | 'media' | 'baixa')
+//      - forceRead: bool (optional; only Admin/Master may set true)
+//      - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
+//      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
+//      - createdBy: string (required, must match request.auth.uid on create, immutable)
+//      - createdByName / authorName / userName: string (optional, <= 150 chars)
+//      - createdByEmail / userEmail: string (optional, <= 254 chars)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp | null (optional)
+//
+// NOTE: Raw file storage in Firestore is strictly prohibited per PRD Section 5.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Default Deny (Fallback)
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Authentication & RBAC Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email is string;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    // Single get() lookup against the whitelist entry for the current user
+    function getAuthUserDoc() {
+      return get(/databases/$(database)/documents/authorized_users/$(authEmail()));
+    }
+
+    function isAuthorized() {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true;
+    }
+
+    function isMaster() {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && authDoc.data.get('role', '') == 'master';
+    }
+
+    function isAdmin() {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (authDoc.data.get('role', '') == 'admin' || authDoc.data.get('role', '') == 'master');
+    }
+
+    function isAuthorizedInGroup(groupId) {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && authDoc.data.get('groupId', '') == groupId;
+    }
+
+    function isAdminInGroup(groupId) {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (authDoc.data.get('role', '') == 'admin' || authDoc.data.get('role', '') == 'master')
+        && authDoc.data.get('groupId', '') == groupId;
+    }
+
+    // ===============================================================
+    // Generic Validation Helper Functions
+    // ===============================================================
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 254
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Enforces HTTP(S) URLs only (blocks data: base64 blobs and javascript: URIs)
+    function isValidUrl(url) {
+      return url is string
+        && url.size() >= 8
+        && url.size() <= 2048
+        && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalTimestamp(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] is timestamp;
+    }
+
+    function isImmutableField(field) {
+      return !(field in resource.data)
+        || (field in request.resource.data && request.resource.data[field] == resource.data[field]);
+    }
+
+    function uidUnchanged(data, expectedUid) {
+      return !('uid' in data) || data.uid == expectedUid;
+    }
+
+    function uidNotModified() {
+      return isImmutableField('uid');
+    }
+
+    // ===============================================================
+    // Deep Array & Nested Map Validators
+    // ===============================================================
+
+    function isValidFcmToken(token) {
+      return token is string && token.size() >= 1 && token.size() <= 1024;
+    }
+
+    function isValidFcmTokens(tokens) {
+      return tokens is list
+        && tokens.size() <= 15
+        && (tokens.size() <= 0 || isValidFcmToken(tokens[0]))
+        && (tokens.size() <= 1 || isValidFcmToken(tokens[1]))
+        && (tokens.size() <= 2 || isValidFcmToken(tokens[2]))
+        && (tokens.size() <= 3 || isValidFcmToken(tokens[3]))
+        && (tokens.size() <= 4 || isValidFcmToken(tokens[4]))
+        && (tokens.size() <= 5 || isValidFcmToken(tokens[5]))
+        && (tokens.size() <= 6 || isValidFcmToken(tokens[6]))
+        && (tokens.size() <= 7 || isValidFcmToken(tokens[7]))
+        && (tokens.size() <= 8 || isValidFcmToken(tokens[8]))
+        && (tokens.size() <= 9 || isValidFcmToken(tokens[9]))
+        && (tokens.size() <= 10 || isValidFcmToken(tokens[10]))
+        && (tokens.size() <= 11 || isValidFcmToken(tokens[11]))
+        && (tokens.size() <= 12 || isValidFcmToken(tokens[12]))
+        && (tokens.size() <= 13 || isValidFcmToken(tokens[13]))
+        && (tokens.size() <= 14 || isValidFcmToken(tokens[14]));
+    }
+
+    function isValidReminderItem(item) {
+      return item is timestamp
+        || (item is number && item >= -525600 && item <= 525600)
+        || (item is string && item.size() >= 1 && item.size() <= 64);
+    }
+
+    function isValidReminders(reminders) {
+      return reminders is list
+        && reminders.size() <= 10
+        && (reminders.size() <= 0 || isValidReminderItem(reminders[0]))
+        && (reminders.size() <= 1 || isValidReminderItem(reminders[1]))
+        && (reminders.size() <= 2 || isValidReminderItem(reminders[2]))
+        && (reminders.size() <= 3 || isValidReminderItem(reminders[3]))
+        && (reminders.size() <= 4 || isValidReminderItem(reminders[4]))
+        && (reminders.size() <= 5 || isValidReminderItem(reminders[5]))
+        && (reminders.size() <= 6 || isValidReminderItem(reminders[6]))
+        && (reminders.size() <= 7 || isValidReminderItem(reminders[7]))
+        && (reminders.size() <= 8 || isValidReminderItem(reminders[8]))
+        && (reminders.size() <= 9 || isValidReminderItem(reminders[9]));
+    }
+
+    // Lightweight attachment metadata validator (Storage URLs only; max 50MB metadata cap)
+    function isValidAttachment(att) {
+      return att is map
+        && att.keys().hasAll(['name', 'type', 'url', 'size'])
+        && att.keys().hasOnly([
+          'id', 'name', 'type', 'mimeType', 'contentType',
+          'url', 'thumbUrl', 'size', 'storagePath', 'path',
+          'fullPath', 'uploadedAt', 'createdAt'
+        ])
+        && att['name'] is string && att['name'].size() >= 1 && att['name'].size() <= 255
+        && att['type'] is string && att['type'].size() >= 1 && att['type'].size() <= 150
+        && isValidUrl(att['url'])
+        && (!('thumbUrl' in att) || att['thumbUrl'] == null || att['thumbUrl'] == '' || isValidUrl(att['thumbUrl']))
+        && att['size'] is number && att['size'] >= 0 && att['size'] <= 52428800
+        && isOptionalString(att, 'id', 128)
+        && isOptionalString(att, 'mimeType', 150)
+        && isOptionalString(att, 'contentType', 150)
+        && isOptionalString(att, 'storagePath', 512)
+        && isOptionalString(att, 'path', 512)
+        && isOptionalString(att, 'fullPath', 512)
+        && (!('uploadedAt' in att) || att['uploadedAt'] == null || att['uploadedAt'] is timestamp || (att['uploadedAt'] is string && att['uploadedAt'].size() <= 64))
+        && (!('createdAt' in att) || att['createdAt'] == null || att['createdAt'] is timestamp || (att['createdAt'] is string && att['createdAt'].size() <= 64));
+    }
+
+    function isValidAttachments(list) {
+      return list is list
+        && list.size() <= 10
+        && (list.size() <= 0 || isValidAttachment(list[0]))
+        && (list.size() <= 1 || isValidAttachment(list[1]))
+        && (list.size() <= 2 || isValidAttachment(list[2]))
+        && (list.size() <= 3 || isValidAttachment(list[3]))
+        && (list.size() <= 4 || isValidAttachment(list[4]))
+        && (list.size() <= 5 || isValidAttachment(list[5]))
+        && (list.size() <= 6 || isValidAttachment(list[6]))
+        && (list.size() <= 7 || isValidAttachment(list[7]))
+        && (list.size() <= 8 || isValidAttachment(list[8]))
+        && (list.size() <= 9 || isValidAttachment(list[9]));
+    }
+
+    // ===============================================================
+    // Domain Validators (Called on BOTH create and update)
+    // ===============================================================
+
+    function isValidAuthorizedUser(data, emailId) {
+      return hasRequiredFields(data, ['role', 'canPostToGroup', 'groupId', 'active'])
+        && hasOnlyAllowedFields(data, [
+          'email', 'name', 'displayName', 'role', 'canPostToGroup',
+          'groupId', 'active', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'
+        ])
+        && data.role in ['master', 'admin', 'user']
+        && data.canPostToGroup is bool
+        && data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 100
+        && data.active is bool
+        && (!('email' in data) || data.email == emailId)
+        && isOptionalString(data, 'name', 150)
+        && isOptionalString(data, 'displayName', 150)
+        && isOptionalString(data, 'createdBy', 254)
+        && isOptionalString(data, 'updatedBy', 254)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidUser(data, uid) {
+      return hasRequiredFields(data, ['name', 'email', 'role', 'canPostToGroup', 'groupId'])
+        && hasOnlyAllowedFields(data, [
+          'uid', 'name', 'email', 'photoURL', 'role', 'canPostToGroup',
+          'groupId', 'fcmTokens', 'active', 'createdAt', 'updatedAt', 'lastLoginAt'
+        ])
+        && uidUnchanged(data, uid)
+        && data.name is string && data.name.size() <= 150
+        && isValidEmail(data.email)
+        && (!('photoURL' in data) || data.photoURL == null || data.photoURL == '' || isValidUrl(data.photoURL))
+        && data.role in ['master', 'admin', 'user']
+        && data.canPostToGroup is bool
+        && data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 100
+        && (!('fcmTokens' in data) || isValidFcmTokens(data.fcmTokens))
+        && (!('active' in data) || data.active is bool)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalTimestamp(data, 'lastLoginAt');
+    }
+
+    function canCreateUserProfile(uid, data) {
+      let authDoc = getAuthUserDoc();
+      let authRole = authDoc != null ? authDoc.data.get('role', '') : '';
+      let authGroup = authDoc != null ? authDoc.data.get('groupId', '') : '';
+      let authCanPost = authDoc != null ? authDoc.data.get('canPostToGroup', false) : false;
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (
+          authRole == 'master'
+          || (
+            request.auth.uid == uid
+            && data.email.lower() == authEmail()
+            && data.role == authRole
+            && data.groupId == authGroup
+            && (authRole == 'admin' || data.canPostToGroup == authCanPost)
+          )
+        );
+    }
+
+    function canUpdateUserProfile(uid, data) {
+      let authDoc = getAuthUserDoc();
+      let authRole = authDoc != null ? authDoc.data.get('role', '') : '';
+      let authGroup = authDoc != null ? authDoc.data.get('groupId', '') : '';
+      let authCanPost = authDoc != null ? authDoc.data.get('canPostToGroup', false) : false;
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (
+          authRole == 'master'
+          || (
+            request.auth.uid == uid
+            && data.email.lower() == authEmail()
+            && (data.role == authRole || data.role == resource.data.role)
+            && (data.groupId == authGroup || data.groupId == resource.data.groupId)
+            && (authRole == 'admin' || data.canPostToGroup == authCanPost || data.canPostToGroup == resource.data.canPostToGroup)
+          )
+        );
+    }
+
+    function isValidTaskOverride(data, uid, taskId) {
+      return data.keys().size() >= 1
+        && hasOnlyAllowedFields(data, [
+          'status', 'customDueDate', 'readAt', 'completedAt',
+          'createdAt', 'updatedAt', 'taskId', 'groupTaskId',
+          'groupId', 'uid', 'userId', 'userEmail', 'userName'
+        ])
+        && (!('status' in data) || data.status in ['pending', 'done', 'rescheduled'])
+        && isOptionalTimestamp(data, 'customDueDate')
+        && isOptionalTimestamp(data, 'readAt')
+        && isOptionalTimestamp(data, 'completedAt')
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && (!('taskId' in data) || (data.taskId is string && data.taskId == taskId && data.taskId.size() <= 128))
+        && (!('groupTaskId' in data) || (data.groupTaskId is string && data.groupTaskId == taskId && data.groupTaskId.size() <= 128))
+        && (!('uid' in data) || data.uid == uid)
+        && (!('userId' in data) || data.userId == uid)
+        && (!('userEmail' in data) || (data.userEmail is string && data.userEmail.lower() == authEmail() && data.userEmail.size() <= 254))
+        && isOptionalString(data, 'userName', 150)
+        && (!('groupId' in data) || (data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 100));
+    }
+
+    function canWriteTaskOverride(uid, data) {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && request.auth.uid == uid
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (!('groupId' in data) || data.groupId == authDoc.data.get('groupId', ''));
+    }
+
+    function isValidIndividualTask(data, uid) {
+      return hasRequiredFields(data, ['title', 'dueDate', 'priority', 'status'])
+        && hasOnlyAllowedFields(data, [
+          'title', 'description', 'icon', 'dueDate', 'customDueDate',
+          'priority', 'status', 'forceRead', 'reminders', 'attachments',
+          'completedAt', 'createdAt', 'updatedAt', 'uid', 'createdBy'
+        ])
+        && uidUnchanged(data, uid)
+        && (!('createdBy' in data) || data.createdBy == uid)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && isOptionalString(data, 'description', 5000)
+        && isOptionalString(data, 'icon', 64)
+        && data.dueDate is timestamp
+        && isOptionalTimestamp(data, 'customDueDate')
+        && data.priority in ['alta', 'media', 'baixa']
+        && data.status in ['pending', 'done', 'rescheduled']
+        && (!('forceRead' in data) || data.forceRead is bool)
+        && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
+        && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
+        && isOptionalTimestamp(data, 'completedAt')
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidGroupTask(data) {
+      return hasRequiredFields(data, ['groupId', 'title', 'dueDate', 'priority', 'createdBy'])
+        && hasOnlyAllowedFields(data, [
+          'groupId', 'title', 'description', 'icon', 'dueDate',
+          'priority', 'forceRead', 'reminders', 'attachments',
+          'createdBy', 'createdByName', 'authorName', 'userName',
+          'createdByEmail', 'userEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 100
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && isOptionalString(data, 'description', 5000)
+        && isOptionalString(data, 'icon', 64)
+        && data.dueDate is timestamp
+        && data.priority in ['alta', 'media', 'baixa']
+        && (!('forceRead' in data) || data.forceRead is bool)
+        && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
+        && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && isOptionalString(data, 'createdByName', 150)
+        && isOptionalString(data, 'authorName', 150)
+        && isOptionalString(data, 'userName', 150)
+        && isOptionalString(data, 'createdByEmail', 254)
+        && isOptionalString(data, 'userEmail', 254)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function canCreateGroupTask(data) {
+      let authDoc = getAuthUserDoc();
+      let authRole = authDoc != null ? authDoc.data.get('role', '') : '';
+      let isMgr = authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (authRole == 'admin' || authRole == 'master');
+      let canPost = isMgr
+        || (
+          authDoc != null
+          && authDoc.data.get('active', false) == true
+          && authDoc.data.get('canPostToGroup', false) == true
+        );
+      return isSignedIn()
+        && canPost
+        && data.groupId == authDoc.data.get('groupId', '')
+        && data.createdBy == request.auth.uid
+        && (!('createdByEmail' in data) || data.createdByEmail == null || data.createdByEmail.lower() == authEmail())
+        && (!('userEmail' in data) || data.userEmail == null || data.userEmail.lower() == authEmail())
+        && (
+          isMgr
+          || (
+            (!('forceRead' in data) || data.forceRead == false)
+            && (!('reminders' in data) || data.reminders == null || data.reminders.size() == 0)
+          )
+        );
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Whitelist: somente Master gerencia; usuário lê apenas o próprio registro em minúsculas
+    match /authorized_users/{email} {
+      allow read: if isSignedIn() && (authEmail() == email || isMaster());
+      allow create: if isMaster()
+        && email == email.lower()
+        && isValidEmail(email)
+        && isValidAuthorizedUser(request.resource.data, email);
+      allow update: if isMaster()
+        && isValidAuthorizedUser(request.resource.data, email)
+        && isImmutableField('createdAt')
+        && isImmutableField('email');
+      allow delete: if isMaster();
+    }
+
+    // Perfil do usuário e suas subcoleções privadas
+    match /users/{uid} {
+      allow read: if isAuthorized() && (isOwner(uid) || isAdmin());
+      allow create: if isValidUser(request.resource.data, uid)
+        && canCreateUserProfile(uid, request.resource.data);
+      allow update: if isValidUser(request.resource.data, uid)
+        && canUpdateUserProfile(uid, request.resource.data)
+        && uidNotModified()
+        && isImmutableField('createdAt');
+      allow delete: if isAuthorized() && (isOwner(uid) || isMaster());
+
+      // Status individual sobre tarefas do grupo (conclusão, reagendamento, confirmação "Ciente")
+      match /task_overrides/{taskId} {
+        allow read: if (isAuthorized() && isOwner(uid)) || isAdmin();
+        allow create: if isValidTaskOverride(request.resource.data, uid, taskId)
+          && canWriteTaskOverride(uid, request.resource.data);
+        allow update: if isValidTaskOverride(request.resource.data, uid, taskId)
+          && canWriteTaskOverride(uid, request.resource.data)
+          && uidNotModified()
+          && isImmutableField('userId')
+          && isImmutableField('taskId')
+          && isImmutableField('groupTaskId')
+          && isImmutableField('createdAt');
+        allow delete: if isAuthorized() && isOwner(uid);
+      }
+
+      // Agenda pessoal privada do colaborador (estritamente privada ao dono)
+      match /individual_tasks/{taskId} {
+        allow read: if isAuthorized() && isOwner(uid);
+        allow create: if isAuthorized()
+          && isOwner(uid)
+          && isValidIndividualTask(request.resource.data, uid);
+        allow update: if isAuthorized()
+          && isOwner(uid)
+          && isValidIndividualTask(request.resource.data, uid)
+          && uidNotModified()
+          && isImmutableField('createdBy')
+          && isImmutableField('createdAt');
+        allow delete: if isAuthorized() && isOwner(uid);
+      }
+    }
+
+    // Auditoria consolidada (collectionGroup) de leitura e conclusão pelo Gestor/Master
+    match /{path=**}/task_overrides/{taskId} {
+      allow read: if isAdmin();
+    }
+
+    // Tarefas de Grupo (isoladas por groupId da unidade/loja)
+    match /group_tasks/{taskId} {
+      allow read: if isAuthorizedInGroup(resource.data.groupId);
+      allow create: if isValidGroupTask(request.resource.data)
+        && canCreateGroupTask(request.resource.data);
+      allow update: if isAdminInGroup(resource.data.groupId)
+        && request.resource.data.groupId == resource.data.groupId
+        && isValidGroupTask(request.resource.data)
+        && isImmutableField('createdBy')
+        && isImmutableField('createdAt');
+      allow delete: if isAdminInGroup(resource.data.groupId);
+    }
+  }
+}
