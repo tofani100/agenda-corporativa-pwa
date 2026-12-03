@@ -120,6 +120,8 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       );
       setAttachments(initialDraft.attachments || []);
       setErrorMsg(null);
+      setSaving(false);
+      setUploading(false);
 
       if (!dialog.open) {
         dialog.showModal();
@@ -184,7 +186,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
     setErrorMsg(null);
     try {
       const parsedDue = new Date(dueLocal);
-      await onSave({
+      const savePromise = onSave({
         id: initialDraft?.id,
         targetTab,
         title: title.trim(),
@@ -202,10 +204,26 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             : [],
         attachments,
       });
-      onClose();
+
+      // Com cache persistente do Firestore (PWA), a gravação local é instantânea.
+      // Aguarda até 2s pelo ACK do servidor; se a rede móvel oscilar, fecha imediatamente e sincroniza em segundo plano.
+      await Promise.race([
+        savePromise,
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+      ]);
+
+      savePromise.catch((bgErr) => {
+        console.error('[Background Firestore Sync Error]:', bgErr);
+      });
+
+      setSaving(false);
+      if (dialogRef.current?.open) {
+        dialogRef.current.close();
+      } else {
+        onClose();
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Não foi possível salvar a tarefa.');
-    } finally {
       setSaving(false);
     }
   };
@@ -320,9 +338,9 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           />
         </div>
 
-        {/* Prazo e Prioridade na mesma linha quando couber */}
-        <div className="grid grid-cols-2 gap-2">
-          <div>
+        {/* Prazo e Prioridade proporcionais para exibir 100% da data/hora sem corte */}
+        <div className="grid grid-cols-12 gap-2">
+          <div className="col-span-7">
             <label htmlFor="task-due" className="block text-xs font-bold text-slate-700 mb-1">
               Data e Horário *
             </label>
@@ -332,11 +350,11 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
               required
               value={dueLocal}
               onChange={(e) => setDueLocal(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:border-[#0044CC]"
+              className="w-full px-2 py-1.5 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-[#0044CC]"
             />
           </div>
 
-          <div>
+          <div className="col-span-5">
             <label htmlFor="task-priority" className="block text-xs font-bold text-slate-700 mb-1">
               Prioridade
             </label>
@@ -344,7 +362,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
               id="task-priority"
               value={priority}
               onChange={(e) => setPriority(e.target.value as TaskPriority)}
-              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white focus:outline-none focus:border-[#0044CC]"
+              className="w-full px-2 py-1.5 rounded-xl border border-slate-300 text-xs bg-white focus:outline-none focus:border-[#0044CC]"
             >
               <option value="alta">Alta (Urgente)</option>
               <option value="media">Média (Rotina)</option>
