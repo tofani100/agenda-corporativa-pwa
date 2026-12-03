@@ -1,12 +1,13 @@
-name: CI/CD — Deploy DEV (Firebase Hosting)
+name: CI/CD — Validação e Deploy DEV (Firebase Hosting)
 
 on:
   push:
     branches:
       - dev
+  workflow_dispatch:
 
 jobs:
-  build_and_deploy_dev:
+  build_and_validate_dev:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout código
@@ -21,11 +22,12 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Build PWA (Ambiente DEV)
+      - name: Validar Build PWA (Ambiente DEV)
         working-directory: frontend
         run: npm run build:dev
 
-      - name: Publicar no Firebase Hosting (agenda-pernam-dev)
+      - name: Publicar no Firebase Hosting (somente quando secret estiver configurado)
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_AGENDA_PERNAM_DEV != '' }}
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
