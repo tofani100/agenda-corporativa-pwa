@@ -7,6 +7,7 @@ import {
   Sparkles,
   Eye,
   BellRing,
+  AlertCircle,
 } from 'lucide-react';
 import {
   AttachmentMeta,
@@ -28,7 +29,7 @@ export interface TaskFormDraft {
   dueDateIso: string;
   priority: TaskPriority;
   forceRead: boolean;
-  reminderOffsetsMin: number[]; // ex: [-60, 0, 30] => 1h antes, no horário, +30min atraso
+  reminderOffsetsMin: number[];
   attachments: AttachmentMeta[];
 }
 
@@ -71,6 +72,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
+  const formId = useId();
   const { profile } = useAuth();
   const {
     isAdminMode,
@@ -148,6 +150,12 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
     const files = Array.from(e.target.files || []);
     if (files.length === 0 || !profile) return;
 
+    if (attachments.length + files.length > 10) {
+      setErrorMsg('Limite máximo de 10 anexos por tarefa.');
+      e.target.value = '';
+      return;
+    }
+
     setUploading(true);
     setErrorMsg(null);
     try {
@@ -186,7 +194,8 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           ? new Date().toISOString()
           : parsedDue.toISOString(),
         priority,
-        forceRead: targetTab === 'group' && canDemandForceReadAndInsistentReminders ? forceRead : false,
+        forceRead:
+          targetTab === 'group' && canDemandForceReadAndInsistentReminders ? forceRead : false,
         reminderOffsetsMin:
           targetTab === 'group' && canDemandForceReadAndInsistentReminders
             ? reminderOffsets
@@ -208,14 +217,15 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       ref={dialogRef}
       {...({ closedby: 'closerequest' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
       aria-labelledby={titleId}
-      className="full-bleed-mobile modal-desktop rounded-none sm:rounded-2xl bg-white text-slate-900 p-0 shadow-2xl border-0 sm:border sm:border-slate-200 open:flex open:flex-col overflow-hidden"
+      className="dialog-flex full-bleed-mobile modal-desktop rounded-none sm:rounded-2xl bg-white text-slate-900 p-0 shadow-2xl border-0 sm:border sm:border-slate-200 overflow-hidden"
     >
+      {/* Cabeçalho Fixo (nunca sai da tela) */}
       <div
-        className={`px-4 py-3 text-white flex items-center justify-between shrink-0 ${
+        className={`px-3.5 py-2.5 text-white flex items-center justify-between shrink-0 safe-top ${
           isAdminMode && targetTab === 'group' ? 'bg-[#B91C1C]' : 'bg-[#003399]'
         }`}
       >
-        <h1 id={titleId} className="text-base font-bold flex items-center gap-2">
+        <h1 id={titleId} className="text-sm sm:text-base font-extrabold flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-[#FFCC00]" aria-hidden="true" />
           <span>{isEditing ? 'Editar Tarefa' : 'Confirmar Tarefa'}</span>
         </h1>
@@ -223,29 +233,49 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           <button
             type="submit"
             aria-label="Fechar formulário de tarefa"
-            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+            className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </form>
       </div>
 
-      <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 space-y-3.5">
-        {errorMsg && (
-          <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
-            {errorMsg}
+      {/* Faixa Fixa de Erro (sempre visível logo abaixo do cabeçalho, sem sobreposição) */}
+      {errorMsg && (
+        <div
+          role="alert"
+          className="px-3.5 py-2 bg-red-50 border-b border-red-200 text-xs text-red-800 font-bold flex items-start justify-between gap-2 shrink-0"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <span className="break-words">{errorMsg}</span>
           </div>
-        )}
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            aria-label="Fechar aviso de erro"
+            className="p-0.5 text-red-600 hover:bg-red-100 rounded-sm shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
+      {/* Corpo Rolável Compacto */}
+      <form
+        id={formId}
+        onSubmit={handleSubmit}
+        className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-2.5"
+      >
         {/* Destino: Grupo vs Individual */}
         {!isEditing && (
-          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F4F6F9]">
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F6F9]">
             <button
               type="button"
               onClick={() => setTargetTab('individual')}
-              className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                 targetTab === 'individual'
-                  ? 'bg-[#003399] text-white shadow-xs'
+                  ? 'bg-[#003399] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -260,11 +290,11 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                   ? 'Ative o Modo Admin (ou solicite permissão de postagem) para publicar no Grupo'
                   : undefined
               }
-              className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-45 ${
+              className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-45 ${
                 targetTab === 'group'
                   ? isAdminMode
-                    ? 'bg-[#B91C1C] text-white shadow-xs'
-                    : 'bg-[#003399] text-white shadow-xs'
+                    ? 'bg-[#B91C1C] text-white shadow-2xs'
+                    : 'bg-[#003399] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -290,8 +320,8 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           />
         </div>
 
-        {/* Prazo e Prioridade */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* Prazo e Prioridade na mesma linha quando couber */}
+        <div className="grid grid-cols-2 gap-2">
           <div>
             <label htmlFor="task-due" className="block text-xs font-bold text-slate-700 mb-1">
               Data e Horário *
@@ -302,7 +332,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
               required
               value={dueLocal}
               onChange={(e) => setDueLocal(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
+              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:border-[#0044CC]"
             />
           </div>
 
@@ -314,7 +344,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
               id="task-priority"
               value={priority}
               onChange={(e) => setPriority(e.target.value as TaskPriority)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white focus:outline-none focus:border-[#0044CC]"
+              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white focus:outline-none focus:border-[#0044CC]"
             >
               <option value="alta">Alta (Urgente)</option>
               <option value="media">Média (Rotina)</option>
@@ -329,14 +359,14 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             Ícone da Operação
           </label>
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#003399] flex items-center justify-center shrink-0">
-              <DynamicTaskIcon name={icon} className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#003399] flex items-center justify-center shrink-0">
+              <DynamicTaskIcon name={icon} className="w-4 h-4" />
             </div>
             <select
               id="task-icon"
               value={icon}
               onChange={(e) => setIcon(e.target.value)}
-              className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              className="flex-1 px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white"
             >
               {TASK_ICON_OPTIONS.map((opt) => (
                 <option key={opt.name} value={opt.name}>
@@ -354,18 +384,18 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           </label>
           <textarea
             id="task-desc"
-            rows={3}
+            rows={2}
             maxLength={3000}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Detalhes opcionais, metas ou orientações para execução..."
-            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
+            placeholder="Detalhes opcionais, metas ou orientações..."
+            className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
           />
         </div>
 
-        {/* Garantias de Execução p/ Gestores (Exigir Ciente + Lembretes Insistentes) */}
+        {/* Garantias de Execução p/ Gestores */}
         {targetTab === 'group' && canDemandForceReadAndInsistentReminders && (
-          <div className="p-3 rounded-xl bg-amber-50/80 border border-[#FFCC00] space-y-2.5">
+          <div className="p-2.5 rounded-xl bg-amber-50/80 border border-[#FFCC00] space-y-2">
             <label
               htmlFor="force-read-check"
               className="flex items-center gap-2 text-xs font-bold text-slate-900 cursor-pointer"
@@ -377,20 +407,20 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                 onChange={(e) => setForceRead(e.target.checked)}
                 className="w-4 h-4 accent-[#003399]"
               />
-              <Eye className="w-4 h-4 text-[#003399]" aria-hidden="true" />
-              <span>Exigir confirmação "Li e estou ciente" (Banner fixo no topo)</span>
+              <Eye className="w-4 h-4 text-[#003399] shrink-0" aria-hidden="true" />
+              <span>Exigir confirmação "Li e estou ciente"</span>
             </label>
 
             <div>
-              <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1 mb-1.5">
-                <BellRing className="w-3.5 h-3.5 text-[#003399]" aria-hidden="true" />
+              <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1 mb-1">
+                <BellRing className="w-3 h-3 text-[#003399]" aria-hidden="true" />
                 Lembretes Insistentes Push (FCM):
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {[
                   { offset: -60, label: '1h antes' },
                   { offset: 0, label: 'No horário' },
-                  { offset: 30, label: 'Alerta de atraso (+30m)' },
+                  { offset: 30, label: 'Atraso (+30m)' },
                 ].map((item) => {
                   const active = reminderOffsets.includes(item.offset);
                   return (
@@ -398,7 +428,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                       key={item.offset}
                       type="button"
                       onClick={() => toggleReminderOffset(item.offset)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
                         active
                           ? 'bg-[#003399] text-white border-[#003399]'
                           : 'bg-white text-slate-700 border-slate-300'
@@ -413,22 +443,22 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           </div>
         )}
 
-        {/* Upload de Anexos Leves (WebP automático + PDFs + Vídeos + Planilhas) */}
+        {/* Upload de Múltiplos Anexos Leves */}
         <div>
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs font-bold text-slate-700">
-              Anexos Leves (Fotos → WebP auto, PDF/Planilha ≤10MB, Vídeo ≤25MB)
+              Anexos ({attachments.length}/10) — PDF/Planilha ≤10MB, Vídeo ≤25MB
             </span>
           </div>
 
           <label
             htmlFor="attachment-input"
-            className="flex items-center justify-center gap-2 w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-slate-300 hover:border-[#0044CC] bg-[#F4F6F9] text-xs font-bold text-[#003399] cursor-pointer transition"
+            className="flex items-center justify-center gap-2 w-full py-2 px-3 rounded-xl border-2 border-dashed border-slate-300 hover:border-[#0044CC] bg-[#F4F6F9] text-xs font-bold text-[#003399] cursor-pointer transition"
           >
             {uploading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                <span>Comprimindo WebP e enviando para o Cloud Storage...</span>
+                <span>Otimizando e enviando anexo(s)...</span>
               </>
             ) : (
               <>
@@ -442,7 +472,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
               multiple
               accept="image/*,video/*,.pdf,.xlsx,.xls,.csv,.doc,.docx"
               onChange={handleFilesSelected}
-              disabled={uploading}
+              disabled={uploading || attachments.length >= 10}
               className="sr-only"
             />
           </label>
@@ -459,7 +489,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                       <img
                         src={att.thumbUrl}
                         alt=""
-                        className="w-7 h-7 rounded-sm object-cover shrink-0"
+                        className="w-6 h-6 rounded-sm object-cover shrink-0"
                       />
                     )}
                     <span className="font-semibold truncate">{att.name}</span>
@@ -470,7 +500,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                       setAttachments((prev) => prev.filter((_, i) => i !== idx))
                     }
                     aria-label={`Remover anexo ${att.name}`}
-                    className="p-1 text-red-600 hover:bg-red-100 rounded-sm cursor-pointer"
+                    className="p-1 text-red-600 hover:bg-red-100 rounded-sm cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -479,28 +509,30 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             </div>
           )}
         </div>
-
-        <div className="pt-2 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={saving || uploading}
-            className={`px-5 py-2.5 rounded-xl text-xs font-extrabold text-white shadow-sm transition cursor-pointer disabled:opacity-50 ${
-              isAdminMode && targetTab === 'group'
-                ? 'bg-[#B91C1C] hover:bg-red-800'
-                : 'bg-[#003399] hover:bg-[#0044CC]'
-            }`}
-          >
-            {saving ? 'Salvando...' : isEditing ? 'Salvar Alterações' : 'Confirmar em 1 Toque'}
-          </button>
-        </div>
       </form>
+
+      {/* Rodapé Fixo de Ações (sem sobreposição e sem barra branca sobrando) */}
+      <div className="px-3.5 py-2.5 bg-[#F4F6F9] border-t border-slate-200 flex items-center justify-end gap-2 shrink-0 safe-bottom">
+        <button
+          type="button"
+          onClick={onClose}
+          className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+        >
+          Cancelar
+        </button>
+        <button
+          type="submit"
+          form={formId}
+          disabled={saving || uploading}
+          className={`px-5 py-2 rounded-xl text-xs font-extrabold text-white shadow-xs transition cursor-pointer disabled:opacity-50 ${
+            isAdminMode && targetTab === 'group'
+              ? 'bg-[#B91C1C] hover:bg-red-800'
+              : 'bg-[#003399] hover:bg-[#0044CC]'
+          }`}
+        >
+          {saving ? 'Salvando...' : isEditing ? 'Salvar Alterações' : 'Confirmar em 1 Toque'}
+        </button>
+      </div>
     </dialog>
   );
 };

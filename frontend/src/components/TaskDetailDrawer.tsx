@@ -214,7 +214,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       ref={dialogRef}
       {...({ closedby: 'any' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
       aria-labelledby={titleId}
-      className="full-bleed-mobile drawer-desktop rounded-none sm:rounded-l-2xl bg-white text-slate-900 p-0 shadow-2xl border-0 sm:border-l sm:border-slate-200 open:flex open:flex-col overflow-hidden"
+      className="dialog-flex full-bleed-mobile drawer-desktop rounded-none sm:rounded-l-2xl bg-white text-slate-900 p-0 shadow-2xl border-0 sm:border-l sm:border-slate-200 overflow-hidden"
     >
       {task && (
         <>

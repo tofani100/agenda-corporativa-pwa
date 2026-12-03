@@ -39,6 +39,12 @@ dialog:modal {
   overscroll-behavior: contain;
 }
 
+/* Escopo explícito dialog[open] para layout flex-col confiável em todos os navegadores mobile */
+dialog[open].dialog-flex {
+  display: flex;
+  flex-direction: column;
+}
+
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
@@ -48,12 +54,13 @@ dialog::backdrop {
 
 /* Remove margens padrão de 2em do User-Agent para preencher 100% da tela no celular */
 dialog.full-bleed-mobile {
-  max-width: 100dvw;
-  max-height: 100dvh;
-  width: 100dvw;
-  height: 100dvh;
-  margin: 0;
+  position: fixed;
   inset: 0;
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  margin: 0;
 }
 
 @media (min-width: 640px) {

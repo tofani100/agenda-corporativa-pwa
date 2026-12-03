@@ -188,7 +188,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
       ref={dialogRef}
       {...({ closedby: 'any' } as React.DialogHTMLAttributes<HTMLDialogElement>)}
       aria-labelledby={titleId}
-      className="m-auto w-[95vw] max-w-lg rounded-2xl bg-white text-slate-900 p-0 shadow-2xl border border-slate-200 open:flex open:flex-col overflow-hidden"
+      className="dialog-flex m-auto w-[95vw] max-w-lg rounded-2xl bg-white text-slate-900 p-0 shadow-2xl border border-slate-200 overflow-hidden"
     >
       {/* Cabeçalho IA */}
       <div className="px-4 py-3.5 bg-[#003399] text-white flex items-center justify-between">

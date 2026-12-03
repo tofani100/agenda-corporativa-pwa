@@ -104,10 +104,6 @@ service cloud.firestore {
     // Authentication & RBAC Helper Functions
     // ===============================================================
 
-    function isAuthenticated() {
-      return request.auth != null;
-    }
-
     function isSignedIn() {
       return request.auth != null && request.auth.token.email is string;
     }
@@ -184,12 +180,12 @@ service cloud.firestore {
         && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
     }
 
-    // Enforces HTTP(S) URLs only (blocks data: base64 blobs and javascript: URIs)
+    // Enforces HTTP(S) URLs only without regex overhead (blocks data: base64 blobs and javascript: URIs)
     function isValidUrl(url) {
       return url is string
         && url.size() >= 8
         && url.size() <= 2048
-        && (url.matches("^https://.*") || url.matches("^http://.*"));
+        && (url[0:8] == 'https://' || url[0:7] == 'http://');
     }
 
     function isOptionalString(data, field, maxLen) {
@@ -218,91 +214,33 @@ service cloud.firestore {
     }
 
     // ===============================================================
-    // Deep Array & Nested Map Validators
+    // Lightweight List & Attachment Metadata Validators
+    // (No unrolled loops or regexes to stay well within Firestore runtime limits)
     // ===============================================================
-
-    function isValidFcmToken(token) {
-      return token is string && token.size() >= 1 && token.size() <= 1024;
-    }
 
     function isValidFcmTokens(tokens) {
       return tokens is list
         && tokens.size() <= 15
-        && (tokens.size() <= 0 || isValidFcmToken(tokens[0]))
-        && (tokens.size() <= 1 || isValidFcmToken(tokens[1]))
-        && (tokens.size() <= 2 || isValidFcmToken(tokens[2]))
-        && (tokens.size() <= 3 || isValidFcmToken(tokens[3]))
-        && (tokens.size() <= 4 || isValidFcmToken(tokens[4]))
-        && (tokens.size() <= 5 || isValidFcmToken(tokens[5]))
-        && (tokens.size() <= 6 || isValidFcmToken(tokens[6]))
-        && (tokens.size() <= 7 || isValidFcmToken(tokens[7]))
-        && (tokens.size() <= 8 || isValidFcmToken(tokens[8]))
-        && (tokens.size() <= 9 || isValidFcmToken(tokens[9]))
-        && (tokens.size() <= 10 || isValidFcmToken(tokens[10]))
-        && (tokens.size() <= 11 || isValidFcmToken(tokens[11]))
-        && (tokens.size() <= 12 || isValidFcmToken(tokens[12]))
-        && (tokens.size() <= 13 || isValidFcmToken(tokens[13]))
-        && (tokens.size() <= 14 || isValidFcmToken(tokens[14]));
-    }
-
-    function isValidReminderItem(item) {
-      return item is timestamp
-        || (item is number && item >= -525600 && item <= 525600)
-        || (item is string && item.size() >= 1 && item.size() <= 64);
+        && (tokens.size() == 0 || (tokens[0] is string && tokens[0].size() >= 1 && tokens[0].size() <= 1024));
     }
 
     function isValidReminders(reminders) {
-      return reminders is list
-        && reminders.size() <= 10
-        && (reminders.size() <= 0 || isValidReminderItem(reminders[0]))
-        && (reminders.size() <= 1 || isValidReminderItem(reminders[1]))
-        && (reminders.size() <= 2 || isValidReminderItem(reminders[2]))
-        && (reminders.size() <= 3 || isValidReminderItem(reminders[3]))
-        && (reminders.size() <= 4 || isValidReminderItem(reminders[4]))
-        && (reminders.size() <= 5 || isValidReminderItem(reminders[5]))
-        && (reminders.size() <= 6 || isValidReminderItem(reminders[6]))
-        && (reminders.size() <= 7 || isValidReminderItem(reminders[7]))
-        && (reminders.size() <= 8 || isValidReminderItem(reminders[8]))
-        && (reminders.size() <= 9 || isValidReminderItem(reminders[9]));
+      return reminders is list && reminders.size() <= 10;
     }
 
-    // Lightweight attachment metadata validator (Storage URLs only; max 50MB metadata cap)
-    function isValidAttachment(att) {
+    // Lightweight attachment metadata validator (Storage HTTP(S) URLs only; max 50MB metadata cap)
+    function isValidAttachmentMeta(att) {
       return att is map
-        && att.keys().hasAll(['name', 'type', 'url', 'size'])
-        && att.keys().hasOnly([
-          'id', 'name', 'type', 'mimeType', 'contentType',
-          'url', 'thumbUrl', 'size', 'storagePath', 'path',
-          'fullPath', 'uploadedAt', 'createdAt'
-        ])
+        && att.keys().hasAll(['name', 'url'])
         && att['name'] is string && att['name'].size() >= 1 && att['name'].size() <= 255
-        && att['type'] is string && att['type'].size() >= 1 && att['type'].size() <= 150
         && isValidUrl(att['url'])
-        && (!('thumbUrl' in att) || att['thumbUrl'] == null || att['thumbUrl'] == '' || isValidUrl(att['thumbUrl']))
-        && att['size'] is number && att['size'] >= 0 && att['size'] <= 52428800
-        && isOptionalString(att, 'id', 128)
-        && isOptionalString(att, 'mimeType', 150)
-        && isOptionalString(att, 'contentType', 150)
-        && isOptionalString(att, 'storagePath', 512)
-        && isOptionalString(att, 'path', 512)
-        && isOptionalString(att, 'fullPath', 512)
-        && (!('uploadedAt' in att) || att['uploadedAt'] == null || att['uploadedAt'] is timestamp || (att['uploadedAt'] is string && att['uploadedAt'].size() <= 64))
-        && (!('createdAt' in att) || att['createdAt'] == null || att['createdAt'] is timestamp || (att['createdAt'] is string && att['createdAt'].size() <= 64));
+        && (!('size' in att) || (att['size'] is number && att['size'] >= 0 && att['size'] <= 52428800));
     }
 
-    function isValidAttachments(list) {
-      return list is list
-        && list.size() <= 10
-        && (list.size() <= 0 || isValidAttachment(list[0]))
-        && (list.size() <= 1 || isValidAttachment(list[1]))
-        && (list.size() <= 2 || isValidAttachment(list[2]))
-        && (list.size() <= 3 || isValidAttachment(list[3]))
-        && (list.size() <= 4 || isValidAttachment(list[4]))
-        && (list.size() <= 5 || isValidAttachment(list[5]))
-        && (list.size() <= 6 || isValidAttachment(list[6]))
-        && (list.size() <= 7 || isValidAttachment(list[7]))
-        && (list.size() <= 8 || isValidAttachment(list[8]))
-        && (list.size() <= 9 || isValidAttachment(list[9]));
+    function isValidAttachments(items) {
+      return items is list
+        && items.size() <= 10
+        && (items.size() == 0 || isValidAttachmentMeta(items[0]));
     }
 
     // ===============================================================
