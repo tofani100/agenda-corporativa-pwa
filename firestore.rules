@@ -4,23 +4,51 @@ rules_version = '2';
 // Assumed Data Model — Agenda Corporativa Pernambucanas (PWA)
 // ===============================================================
 //
-// This security rules file enforces strict whitelist RBAC, group isolation,
-// schema/type validation, immutability, and payload size bounds across:
+// This security rules file enforces strict whitelist RBAC, 3-level
+// corporate hierarchy isolation (Regional Group/GGL, Business Unit
+// Store/Loja, and Individual), schema/type validation, immutability,
+// and payload size bounds across:
 //
-// 1. Collection: /authorized_users/{email}
+// 1. Collection: /groups/{groupId}
+//    Document ID: group identifier
+//    Fields:
+//      - id: string (optional, <= 100 chars)
+//      - name: string (required, 1..100 chars)
+//      - description: string | null (optional, <= 500 chars)
+//      - active: bool (required)
+//      - createdAt: timestamp (optional, immutable once set)
+//      - updatedAt: timestamp (optional)
+//
+// 2. Collection: /stores/{storeCode}
+//    Document ID: store code (e.g. "730")
+//    Fields:
+//      - code: string (required, 1..20 chars, immutable once set)
+//      - name: string (required, 1..150 chars)
+//      - groupId: string | null (optional, <= 100 chars)
+//      - active: bool (required)
+//      - createdAt: timestamp (optional, immutable once set)
+//      - updatedAt: timestamp (optional)
+//
+// 3. Collection: /authorized_users/{email}
 //    Document ID: lowercase user email address
 //    Fields:
 //      - role: string (required, 'master' | 'admin' | 'user')
 //      - canPostToGroup: bool (required)
-//      - groupId: string (required, 1..100 chars)
+//      - groupId: string (required, 0..100 chars; may be "" for store-only users)
 //      - active: bool (required)
+//      - hasGroupAccess: bool (optional, defaults to true for legacy docs)
+//      - storeCode: string | null (optional, <= 20 chars)
+//      - storeName: string | null (optional, <= 150 chars)
+//      - canPostToStore: bool (optional, defaults to false)
+//      - chapa: string | null (optional, <= 20 chars, e.g. "132702")
+//      - nickname: string | null (optional, <= 80 chars, e.g. "Tofani")
 //      - createdAt: timestamp (optional on legacy bootstrap, immutable once set)
 //      - updatedAt: timestamp (optional)
 //      - email: string (optional, must match lowercase doc ID)
 //      - name / displayName: string (optional, <= 150 chars)
 //      - createdBy / updatedBy: string (optional, <= 254 chars)
 //
-// 2. Collection: /users/{uid}
+// 4. Collection: /users/{uid}
 //    Document ID: Firebase Auth UID
 //    Fields:
 //      - name: string (required, <= 150 chars)
@@ -28,16 +56,22 @@ rules_version = '2';
 //      - photoURL: string | null (optional, http/https URL <= 2048 chars)
 //      - role: string (required, 'master' | 'admin' | 'user', RBAC-locked)
 //      - canPostToGroup: bool (required, RBAC-locked)
-//      - groupId: string (required, 1..100 chars, RBAC-locked)
+//      - groupId: string (required, 0..100 chars, RBAC-locked)
+//      - hasGroupAccess: bool (optional, RBAC-locked)
+//      - storeCode: string | null (optional, <= 20 chars, RBAC-locked)
+//      - storeName: string | null (optional, <= 150 chars)
+//      - canPostToStore: bool (optional, RBAC-locked)
+//      - chapa: string | null (optional, <= 20 chars)
+//      - nickname: string | null (optional, <= 80 chars)
 //      - fcmTokens: list<string> (optional, <= 15 tokens, each 1..1024 chars)
 //      - active: bool (optional)
 //      - uid: string (optional, must match path {uid})
 //      - createdAt: timestamp (optional, immutable once set)
 //      - updatedAt / lastLoginAt: timestamp (optional)
 //
-// 3. Subcollection: /users/{uid}/task_overrides/{taskId}
+// 5. Subcollection: /users/{uid}/task_overrides/{taskId}
 //    (Also queried via collectionGroup 'task_overrides' by Admin/Master)
-//    Document ID: {groupTaskId}
+//    Document ID: {taskId} (groupTaskId or storeTaskId)
 //    Fields:
 //      - status: string (optional, 'pending' | 'done' | 'rescheduled')
 //      - customDueDate: timestamp | null (optional)
@@ -46,12 +80,15 @@ rules_version = '2';
 //      - createdAt: timestamp | null (optional, immutable once set)
 //      - updatedAt: timestamp | null (optional)
 //      - taskId / groupTaskId: string (optional, must match path {taskId})
-//      - groupId: string (optional, must match user's groupId)
+//      - groupId: string | null (optional, <= 100 chars, must match user's groupId if non-empty)
+//      - storeCode: string | null (optional, <= 20 chars, must match user's storeCode if non-empty)
+//      - scope: string | null (optional, 'group' | 'store')
 //      - uid / userId: string (optional, must match path {uid})
 //      - userEmail: string (optional, must match user's lowercase email)
 //      - userName: string (optional, <= 150 chars)
+//      - userChapa: string | null (optional, <= 20 chars)
 //
-// 4. Subcollection: /users/{uid}/individual_tasks/{taskId}
+// 6. Subcollection: /users/{uid}/individual_tasks/{taskId}
 //    Document ID: auto-generated or UUID taskId
 //    Fields:
 //      - title: string (required, 1..300 chars)
@@ -69,10 +106,30 @@ rules_version = '2';
 //      - updatedAt: timestamp | null (optional)
 //      - uid / createdBy: string (optional, must match path {uid}, immutable)
 //
-// 5. Collection: /group_tasks/{taskId}
+// 7. Collection: /group_tasks/{taskId}
 //    Document ID: auto-generated or UUID taskId
 //    Fields:
 //      - groupId: string (required, 1..100 chars, immutable, must match user's group)
+//      - title: string (required, 1..300 chars)
+//      - description: string | null (optional, <= 5000 chars)
+//      - icon: string | null (optional, <= 64 chars)
+//      - dueDate: timestamp (required)
+//      - priority: string (required, 'alta' | 'media' | 'baixa')
+//      - forceRead: bool (optional; only Admin/Master may set true)
+//      - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
+//      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
+//      - createdBy: string (required, must match request.auth.uid on create, immutable)
+//      - createdByName / authorName / userName: string (optional, <= 150 chars)
+//      - createdByEmail / userEmail: string (optional, <= 254 chars)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp | null (optional)
+//
+// 8. Collection: /store_tasks/{taskId}
+//    Document ID: auto-generated or UUID taskId
+//    Fields:
+//      - storeCode: string (required, 1..20 chars, immutable, must match user's storeCode)
+//      - storeName: string | null (optional, <= 150 chars)
+//      - groupId: string | null (optional, <= 100 chars)
 //      - title: string (required, 1..300 chars)
 //      - description: string | null (optional, <= 5000 chars)
 //      - icon: string | null (optional, <= 64 chars)
@@ -149,6 +206,8 @@ service cloud.firestore {
       return isSignedIn()
         && authDoc != null
         && authDoc.data.get('active', false) == true
+        && authDoc.data.get('hasGroupAccess', true) == true
+        && authDoc.data.get('groupId', '') != ''
         && authDoc.data.get('groupId', '') == groupId;
     }
 
@@ -158,7 +217,28 @@ service cloud.firestore {
         && authDoc != null
         && authDoc.data.get('active', false) == true
         && (authDoc.data.get('role', '') == 'admin' || authDoc.data.get('role', '') == 'master')
+        && authDoc.data.get('hasGroupAccess', true) == true
+        && authDoc.data.get('groupId', '') != ''
         && authDoc.data.get('groupId', '') == groupId;
+    }
+
+    function isAuthorizedInStore(storeCode) {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && authDoc.data.get('storeCode', '') != ''
+        && authDoc.data.get('storeCode', '') == storeCode;
+    }
+
+    function isAdminInStore(storeCode) {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (authDoc.data.get('role', '') == 'admin' || authDoc.data.get('role', '') == 'master')
+        && authDoc.data.get('storeCode', '') != ''
+        && authDoc.data.get('storeCode', '') == storeCode;
     }
 
     // ===============================================================
@@ -247,19 +327,53 @@ service cloud.firestore {
     // Domain Validators (Called on BOTH create and update)
     // ===============================================================
 
+    function isValidGroup(data) {
+      return hasRequiredFields(data, ['name', 'active'])
+        && hasOnlyAllowedFields(data, [
+          'id', 'name', 'description', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'id', 100)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isOptionalString(data, 'description', 500)
+        && data.active is bool
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidStore(data) {
+      return hasRequiredFields(data, ['code', 'name', 'active'])
+        && hasOnlyAllowedFields(data, [
+          'code', 'name', 'groupId', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 20
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 150
+        && isOptionalString(data, 'groupId', 100)
+        && data.active is bool
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
     function isValidAuthorizedUser(data, emailId) {
       return hasRequiredFields(data, ['role', 'canPostToGroup', 'groupId', 'active'])
         && hasOnlyAllowedFields(data, [
           'email', 'name', 'displayName', 'role', 'canPostToGroup',
-          'groupId', 'active', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'
+          'groupId', 'active', 'chapa', 'nickname', 'hasGroupAccess',
+          'storeCode', 'storeName', 'canPostToStore',
+          'createdAt', 'updatedAt', 'createdBy', 'updatedBy'
         ])
         && data.role in ['master', 'admin', 'user']
         && data.canPostToGroup is bool
-        && data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 100
+        && data.groupId is string && data.groupId.size() <= 100
         && data.active is bool
         && (!('email' in data) || data.email == emailId)
         && isOptionalString(data, 'name', 150)
         && isOptionalString(data, 'displayName', 150)
+        && isOptionalString(data, 'chapa', 20)
+        && isOptionalString(data, 'nickname', 80)
+        && (!('hasGroupAccess' in data) || data.hasGroupAccess is bool)
+        && isOptionalString(data, 'storeCode', 20)
+        && isOptionalString(data, 'storeName', 150)
+        && (!('canPostToStore' in data) || data.canPostToStore is bool)
         && isOptionalString(data, 'createdBy', 254)
         && isOptionalString(data, 'updatedBy', 254)
         && isOptionalTimestamp(data, 'createdAt')
@@ -270,7 +384,9 @@ service cloud.firestore {
       return hasRequiredFields(data, ['name', 'email', 'role', 'canPostToGroup', 'groupId'])
         && hasOnlyAllowedFields(data, [
           'uid', 'name', 'email', 'photoURL', 'role', 'canPostToGroup',
-          'groupId', 'fcmTokens', 'active', 'createdAt', 'updatedAt', 'lastLoginAt'
+          'groupId', 'chapa', 'nickname', 'hasGroupAccess', 'storeCode',
+          'storeName', 'canPostToStore', 'fcmTokens', 'active',
+          'createdAt', 'updatedAt', 'lastLoginAt'
         ])
         && uidUnchanged(data, uid)
         && data.name is string && data.name.size() <= 150
@@ -278,7 +394,13 @@ service cloud.firestore {
         && (!('photoURL' in data) || data.photoURL == null || data.photoURL == '' || isValidUrl(data.photoURL))
         && data.role in ['master', 'admin', 'user']
         && data.canPostToGroup is bool
-        && data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 100
+        && data.groupId is string && data.groupId.size() <= 100
+        && isOptionalString(data, 'chapa', 20)
+        && isOptionalString(data, 'nickname', 80)
+        && (!('hasGroupAccess' in data) || data.hasGroupAccess is bool)
+        && isOptionalString(data, 'storeCode', 20)
+        && isOptionalString(data, 'storeName', 150)
+        && (!('canPostToStore' in data) || data.canPostToStore is bool)
         && (!('fcmTokens' in data) || isValidFcmTokens(data.fcmTokens))
         && (!('active' in data) || data.active is bool)
         && isOptionalTimestamp(data, 'createdAt')
@@ -291,6 +413,9 @@ service cloud.firestore {
       let authRole = authDoc != null ? authDoc.data.get('role', '') : '';
       let authGroup = authDoc != null ? authDoc.data.get('groupId', '') : '';
       let authCanPost = authDoc != null ? authDoc.data.get('canPostToGroup', false) : false;
+      let authStoreCode = authDoc != null ? authDoc.data.get('storeCode', '') : '';
+      let authHasGroupAccess = authDoc != null ? authDoc.data.get('hasGroupAccess', true) : false;
+      let authCanPostStore = authDoc != null ? authDoc.data.get('canPostToStore', false) : false;
       return isSignedIn()
         && authDoc != null
         && authDoc.data.get('active', false) == true
@@ -302,6 +427,9 @@ service cloud.firestore {
             && data.role == authRole
             && data.groupId == authGroup
             && (authRole == 'admin' || data.canPostToGroup == authCanPost)
+            && (!('storeCode' in data) || (data.storeCode == null && authStoreCode == '') || data.storeCode == authStoreCode)
+            && (!('hasGroupAccess' in data) || data.hasGroupAccess == authHasGroupAccess)
+            && (!('canPostToStore' in data) || authRole == 'admin' || data.canPostToStore == authCanPostStore)
           )
         );
     }
@@ -311,6 +439,9 @@ service cloud.firestore {
       let authRole = authDoc != null ? authDoc.data.get('role', '') : '';
       let authGroup = authDoc != null ? authDoc.data.get('groupId', '') : '';
       let authCanPost = authDoc != null ? authDoc.data.get('canPostToGroup', false) : false;
+      let authStoreCode = authDoc != null ? authDoc.data.get('storeCode', '') : '';
+      let authHasGroupAccess = authDoc != null ? authDoc.data.get('hasGroupAccess', true) : false;
+      let authCanPostStore = authDoc != null ? authDoc.data.get('canPostToStore', false) : false;
       return isSignedIn()
         && authDoc != null
         && authDoc.data.get('active', false) == true
@@ -322,6 +453,9 @@ service cloud.firestore {
             && (data.role == authRole || data.role == resource.data.role)
             && (data.groupId == authGroup || data.groupId == resource.data.groupId)
             && (authRole == 'admin' || data.canPostToGroup == authCanPost || data.canPostToGroup == resource.data.canPostToGroup)
+            && (!('storeCode' in data) || (data.storeCode == null && authStoreCode == '') || data.storeCode == authStoreCode || ('storeCode' in resource.data && data.storeCode == resource.data.storeCode))
+            && (!('hasGroupAccess' in data) || data.hasGroupAccess == authHasGroupAccess || ('hasGroupAccess' in resource.data && data.hasGroupAccess == resource.data.hasGroupAccess))
+            && (!('canPostToStore' in data) || authRole == 'admin' || data.canPostToStore == authCanPostStore || ('canPostToStore' in resource.data && data.canPostToStore == resource.data.canPostToStore))
           )
         );
     }
@@ -331,7 +465,8 @@ service cloud.firestore {
         && hasOnlyAllowedFields(data, [
           'status', 'customDueDate', 'readAt', 'completedAt',
           'createdAt', 'updatedAt', 'taskId', 'groupTaskId',
-          'groupId', 'uid', 'userId', 'userEmail', 'userName'
+          'groupId', 'storeCode', 'scope', 'uid', 'userId',
+          'userEmail', 'userName', 'userChapa'
         ])
         && (!('status' in data) || data.status in ['pending', 'done', 'rescheduled'])
         && isOptionalTimestamp(data, 'customDueDate')
@@ -345,7 +480,10 @@ service cloud.firestore {
         && (!('userId' in data) || data.userId == uid)
         && (!('userEmail' in data) || (data.userEmail is string && data.userEmail.lower() == authEmail() && data.userEmail.size() <= 254))
         && isOptionalString(data, 'userName', 150)
-        && (!('groupId' in data) || (data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 100));
+        && isOptionalString(data, 'userChapa', 20)
+        && isOptionalString(data, 'groupId', 100)
+        && isOptionalString(data, 'storeCode', 20)
+        && (!('scope' in data) || data.scope == null || data.scope in ['group', 'store']);
     }
 
     function canWriteTaskOverride(uid, data) {
@@ -354,7 +492,8 @@ service cloud.firestore {
         && request.auth.uid == uid
         && authDoc != null
         && authDoc.data.get('active', false) == true
-        && (!('groupId' in data) || data.groupId == authDoc.data.get('groupId', ''));
+        && (!('groupId' in data) || data.groupId == null || data.groupId == '' || data.groupId == authDoc.data.get('groupId', ''))
+        && (!('storeCode' in data) || data.storeCode == null || data.storeCode == '' || data.storeCode == authDoc.data.get('storeCode', ''));
     }
 
     function isValidIndividualTask(data, uid) {
@@ -411,6 +550,8 @@ service cloud.firestore {
     function canCreateGroupTask(data) {
       let authDoc = getAuthUserDoc();
       let authRole = authDoc != null ? authDoc.data.get('role', '') : '';
+      let authGroup = authDoc != null ? authDoc.data.get('groupId', '') : '';
+      let hasGroupAccess = authDoc != null && authDoc.data.get('hasGroupAccess', true) == true;
       let isMgr = authDoc != null
         && authDoc.data.get('active', false) == true
         && (authRole == 'admin' || authRole == 'master');
@@ -422,7 +563,67 @@ service cloud.firestore {
         );
       return isSignedIn()
         && canPost
-        && data.groupId == authDoc.data.get('groupId', '')
+        && hasGroupAccess
+        && authGroup != ''
+        && data.groupId == authGroup
+        && data.createdBy == request.auth.uid
+        && (!('createdByEmail' in data) || data.createdByEmail == null || data.createdByEmail.lower() == authEmail())
+        && (!('userEmail' in data) || data.userEmail == null || data.userEmail.lower() == authEmail())
+        && (
+          isMgr
+          || (
+            (!('forceRead' in data) || data.forceRead == false)
+            && (!('reminders' in data) || data.reminders == null || data.reminders.size() == 0)
+          )
+        );
+    }
+
+    function isValidStoreTask(data) {
+      return hasRequiredFields(data, ['storeCode', 'title', 'dueDate', 'priority', 'createdBy', 'createdAt'])
+        && hasOnlyAllowedFields(data, [
+          'storeCode', 'storeName', 'groupId', 'title', 'description', 'icon', 'dueDate',
+          'priority', 'forceRead', 'reminders', 'attachments',
+          'createdBy', 'createdByName', 'authorName', 'userName',
+          'createdByEmail', 'userEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.storeCode is string && data.storeCode.size() >= 1 && data.storeCode.size() <= 20
+        && isOptionalString(data, 'storeName', 150)
+        && isOptionalString(data, 'groupId', 100)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && isOptionalString(data, 'description', 5000)
+        && isOptionalString(data, 'icon', 64)
+        && data.dueDate is timestamp
+        && data.priority in ['alta', 'media', 'baixa']
+        && (!('forceRead' in data) || data.forceRead is bool)
+        && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
+        && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && isOptionalString(data, 'createdByName', 150)
+        && isOptionalString(data, 'authorName', 150)
+        && isOptionalString(data, 'userName', 150)
+        && isOptionalString(data, 'createdByEmail', 254)
+        && isOptionalString(data, 'userEmail', 254)
+        && data.createdAt is timestamp
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function canCreateStoreTask(data) {
+      let authDoc = getAuthUserDoc();
+      let authRole = authDoc != null ? authDoc.data.get('role', '') : '';
+      let authStore = authDoc != null ? authDoc.data.get('storeCode', '') : '';
+      let isMgr = authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (authRole == 'admin' || authRole == 'master');
+      let canPost = isMgr
+        || (
+          authDoc != null
+          && authDoc.data.get('active', false) == true
+          && authDoc.data.get('canPostToStore', false) == true
+        );
+      return isSignedIn()
+        && canPost
+        && authStore != ''
+        && data.storeCode == authStore
         && data.createdBy == request.auth.uid
         && (!('createdByEmail' in data) || data.createdByEmail == null || data.createdByEmail.lower() == authEmail())
         && (!('userEmail' in data) || data.userEmail == null || data.userEmail.lower() == authEmail())
@@ -438,6 +639,29 @@ service cloud.firestore {
     // ===============================================================
     // Collection Rules
     // ===============================================================
+
+    // Catálogo de Grupos Regionais (GGL) — gerenciado exclusivamente pelo Master
+    match /groups/{groupId} {
+      allow read: if isAuthorized();
+      allow create: if isMaster()
+        && isValidGroup(request.resource.data);
+      allow update: if isMaster()
+        && isValidGroup(request.resource.data)
+        && isImmutableField('createdAt');
+      allow delete: if isMaster();
+    }
+
+    // Catálogo de Lojas / Unidades de Negócio — gerenciado exclusivamente pelo Master
+    match /stores/{storeCode} {
+      allow read: if isAuthorized();
+      allow create: if isMaster()
+        && isValidStore(request.resource.data);
+      allow update: if isMaster()
+        && isValidStore(request.resource.data)
+        && isImmutableField('code')
+        && isImmutableField('createdAt');
+      allow delete: if isMaster();
+    }
 
     // Whitelist: somente Master gerencia; usuário lê apenas o próprio registro em minúsculas
     match /authorized_users/{email} {
@@ -464,7 +688,7 @@ service cloud.firestore {
         && isImmutableField('createdAt');
       allow delete: if isAuthorized() && (isOwner(uid) || isMaster());
 
-      // Status individual sobre tarefas do grupo (conclusão, reagendamento, confirmação "Ciente")
+      // Status individual sobre tarefas do grupo/loja (conclusão, reagendamento, confirmação "Ciente")
       match /task_overrides/{taskId} {
         allow read: if (isAuthorized() && isOwner(uid)) || isAdmin();
         allow create: if isValidTaskOverride(request.resource.data, uid, taskId)
@@ -500,7 +724,7 @@ service cloud.firestore {
       allow read: if isAdmin();
     }
 
-    // Tarefas de Grupo (isoladas por groupId da unidade/loja)
+    // Tarefas de Grupo Regional / GGL (isoladas por groupId e restritas a quem possui hasGroupAccess)
     match /group_tasks/{taskId} {
       allow read: if isAuthorizedInGroup(resource.data.groupId);
       allow create: if isValidGroupTask(request.resource.data)
@@ -511,6 +735,19 @@ service cloud.firestore {
         && isImmutableField('createdBy')
         && isImmutableField('createdAt');
       allow delete: if isAdminInGroup(resource.data.groupId);
+    }
+
+    // Tarefas de Loja / Unidade de Negócio (isoladas estritamente por storeCode)
+    match /store_tasks/{taskId} {
+      allow read: if isAuthorizedInStore(resource.data.storeCode);
+      allow create: if isValidStoreTask(request.resource.data)
+        && canCreateStoreTask(request.resource.data);
+      allow update: if isAdminInStore(resource.data.storeCode)
+        && request.resource.data.storeCode == resource.data.storeCode
+        && isValidStoreTask(request.resource.data)
+        && isImmutableField('createdBy')
+        && isImmutableField('createdAt');
+      allow delete: if isAdminInStore(resource.data.storeCode);
     }
   }
 }

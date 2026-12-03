@@ -15,6 +15,20 @@
       ]
     },
     {
+      "collectionGroup": "store_tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "storeCode",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "dueDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "individual_tasks",
       "queryScope": "COLLECTION",
       "fields": [

@@ -103,19 +103,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           const resolvedName =
+            authData.name ||
             user.displayName ||
             existingName ||
-            authData.name ||
             emailLower.split('@')[0];
+
+          const resolvedGroupId = String(authData.groupId || '');
+          const resolvedHasGroupAccess =
+            typeof authData.hasGroupAccess === 'boolean'
+              ? authData.hasGroupAccess && Boolean(resolvedGroupId)
+              : Boolean(resolvedGroupId);
 
           const syncedProfile: UserProfile = {
             uid: user.uid,
+            chapa: String(authData.chapa || ''),
             name: resolvedName,
+            nickname: String(authData.nickname || ''),
             email: emailLower,
             photoURL: user.photoURL || null,
             role: authData.role,
+            groupId: resolvedGroupId,
+            hasGroupAccess: resolvedHasGroupAccess,
             canPostToGroup: Boolean(authData.canPostToGroup),
-            groupId: String(authData.groupId || 'pernambucanas_loja_01'),
+            storeCode: String(authData.storeCode || ''),
+            storeName: String(authData.storeName || ''),
+            canPostToStore: Boolean(authData.canPostToStore),
             fcmTokens: existingTokens,
             updatedAt: new Date(),
           };
@@ -125,12 +137,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               userDocRef,
               {
                 uid: user.uid,
+                chapa: syncedProfile.chapa,
                 name: syncedProfile.name,
+                nickname: syncedProfile.nickname,
                 email: syncedProfile.email,
                 photoURL: syncedProfile.photoURL,
                 role: syncedProfile.role,
-                canPostToGroup: syncedProfile.canPostToGroup,
                 groupId: syncedProfile.groupId,
+                hasGroupAccess: syncedProfile.hasGroupAccess,
+                canPostToGroup: syncedProfile.canPostToGroup,
+                storeCode: syncedProfile.storeCode,
+                storeName: syncedProfile.storeName,
+                canPostToStore: syncedProfile.canPostToStore,
                 fcmTokens: syncedProfile.fcmTokens,
                 ...(hasExistingDoc ? {} : { createdAt: serverTimestamp() }),
                 updatedAt: serverTimestamp(),
@@ -177,7 +195,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (name.trim()) {
       await updateProfile(cred.user, { displayName: name.trim() });
     }
-    // Verifica imediatamente se o e-mail consta na whitelist; caso contrário, remove a conta recém-criada e desconecta
     const whitelistSnap = await getDoc(doc(db, 'authorized_users', normalizedEmail));
     if (!whitelistSnap.exists() || whitelistSnap.data()?.active !== true) {
       try {

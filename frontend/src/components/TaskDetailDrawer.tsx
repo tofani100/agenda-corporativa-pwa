@@ -70,8 +70,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
   const { profile } = useAuth();
-  const { isAdminMode, canEditGroupGlobal, canDemandForceReadAndInsistentReminders } =
-    useAdminMode();
+  const {
+    isAdminMode,
+    canEditGroupGlobal,
+    canEditStoreGlobal,
+    canDemandForceReadAndInsistentReminders,
+  } = useAdminMode();
 
   const [showReschedulePicker, setShowReschedulePicker] = useState<boolean>(false);
   const [rescheduleValue, setRescheduleValue] = useState<string>('');
@@ -129,7 +133,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   }, [onClose]);
 
   useEffect(() => {
-    if (!task || task.source !== 'group' || !profile) {
+    if (!task || (task.source !== 'group' && task.source !== 'store') || !profile) {
       setAuditEntries([]);
       return;
     }
@@ -154,6 +158,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
           rows.push({
             taskId: task.id,
             uid: d.uid,
+            userChapa: d.userChapa || '',
             userEmail: d.userEmail || 'colaborador',
             userName: d.userName || d.userEmail || 'Colaborador',
             status: d.status || 'pending',
@@ -179,17 +184,23 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     if (!task || !profile) return;
     setPushStatusMsg('Disparando alerta push...');
     try {
-      const usersSnap = await getDocs(
-        query(collection(db, 'users'), where('groupId', '==', profile.groupId))
-      );
+      const targetQuery =
+        task.source === 'store'
+          ? query(collection(db, 'users'), where('storeCode', '==', profile.storeCode))
+          : query(collection(db, 'users'), where('groupId', '==', profile.groupId));
+      const usersSnap = await getDocs(targetQuery);
       const tokens: string[] = [];
       usersSnap.forEach((u) => {
         const t = u.data().fcmTokens;
         if (Array.isArray(t)) tokens.push(...t);
       });
+      const scopeLabel =
+        task.source === 'store'
+          ? `Loja ${profile.storeCode}`
+          : profile.groupId || 'Grupo';
       await dispatchInsistentPushNotification({
         tokens,
-        title: `⚠️ Lembrete Urgente • ${profile.groupId}`,
+        title: `⚠️ Lembrete Urgente • ${scopeLabel}`,
         body: task.title,
         taskId: task.id,
         forceRead: task.forceRead,
@@ -207,7 +218,11 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
   const isDone = task?.status === 'done';
   const needsForceRead = Boolean(task?.forceRead && !task?.readAt);
-  const isGroupGlobalContext = Boolean(task?.source === 'group' && canEditGroupGlobal);
+  const isSharedTask = task?.source === 'group' || task?.source === 'store';
+  const isGroupGlobalContext = Boolean(
+    (task?.source === 'group' && canEditGroupGlobal) ||
+      (task?.source === 'store' && canEditStoreGlobal)
+  );
 
   return (
     <dialog
@@ -227,7 +242,11 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-white/15 whitespace-nowrap">
-                  {task.source === 'group' ? 'Grupo' : 'Individual'}
+                  {task.source === 'group'
+                    ? `Grupo ${task.groupId || ''}`.trim()
+                    : task.source === 'store'
+                    ? `Loja ${task.storeCode || ''}`.trim()
+                    : 'Individual'}
                 </span>
                 <span
                   className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-sm whitespace-nowrap ${
@@ -240,7 +259,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 >
                   Prioridade {task.priority}
                 </span>
-                {task.source === 'group' && (
+                {isSharedTask && (
                   <span
                     className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-sm whitespace-nowrap ${
                       isGroupGlobalContext
@@ -425,7 +444,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   htmlFor="reschedule-datetime"
                   className="block text-xs font-bold text-[#EA580C]"
                 >
-                  Nova data/hora {task.source === 'group' && !isAdminMode ? '(só para você)' : ''}:
+                  Nova data/hora {isSharedTask && !isAdminMode ? '(só para você)' : ''}:
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -465,11 +484,17 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                       }`}
                     >
                       <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{isGroupGlobalContext ? 'Editar p/ Grupo' : 'Editar'}</span>
+                      <span>
+                        {isGroupGlobalContext
+                          ? task.source === 'store'
+                            ? 'Editar p/ Loja'
+                            : 'Editar p/ Grupo'
+                          : 'Editar'}
+                      </span>
                     </button>
                   )}
 
-                  {task.source === 'group' && canDemandForceReadAndInsistentReminders && (
+                  {isSharedTask && canDemandForceReadAndInsistentReminders && (
                     <button
                       type="button"
                       onClick={handleSendInsistentPush}
@@ -520,7 +545,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             )}
 
             {/* Auditoria Compacta da Equipe (1 linha quando vazia) */}
-            {task.source === 'group' &&
+            {isSharedTask &&
               (profile?.role === 'admin' || profile?.role === 'master') && (
                 <div className="pt-2 border-t border-slate-100">
                   <div className="flex items-center justify-between gap-2 mb-1">
@@ -541,6 +566,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                           className="flex items-center justify-between gap-2 text-xs px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/70"
                         >
                           <span className="font-semibold text-slate-700 truncate">
+                            {entry.userChapa ? `${entry.userChapa} • ` : ''}
                             {entry.userName || entry.userEmail}
                           </span>
                           <div className="flex items-center gap-1 shrink-0">

@@ -1,14 +1,36 @@
 export type UserRole = 'master' | 'admin' | 'user';
 export type TaskPriority = 'alta' | 'media' | 'baixa';
 export type TaskStatus = 'pending' | 'done' | 'rescheduled';
-export type TaskTab = 'group' | 'individual';
+export type TaskTab = 'group' | 'store' | 'individual';
+
+export interface CorporateGroup {
+  id: string;
+  name: string;        // ex: "GGL 04"
+  description?: string;
+  active: boolean;
+  createdAt?: Date | null;
+}
+
+export interface StoreUnit {
+  code: string;        // ex: "730"
+  name: string;        // ex: "São José dos Pinhais"
+  groupId: string;     // ex: "GGL 04"
+  active: boolean;
+  createdAt?: Date | null;
+}
 
 export interface AuthorizedUser {
   email: string;
-  name?: string;
+  chapa?: string;          // código de 6 dígitos ex: "132702"
+  name?: string;           // Nome completo ex: "Marcos Rogério Tofani"
+  nickname?: string;       // Apelido opcional ex: "Tofani"
   role: UserRole;
+  groupId: string;         // ex: "GGL 04"
+  hasGroupAccess: boolean; // Somente selecionados pelo Gestor Master acessam o Grupo
   canPostToGroup: boolean;
-  groupId: string;
+  storeCode: string;       // ex: "730"
+  storeName: string;       // ex: "São José dos Pinhais"
+  canPostToStore: boolean;
   active: boolean;
   createdAt?: Date | null;
   updatedAt?: Date | null;
@@ -16,12 +38,18 @@ export interface AuthorizedUser {
 
 export interface UserProfile {
   uid: string;
+  chapa: string;
   name: string;
+  nickname: string;
   email: string;
   photoURL: string | null;
   role: UserRole;
-  canPostToGroup: boolean;
   groupId: string;
+  hasGroupAccess: boolean;
+  canPostToGroup: boolean;
+  storeCode: string;
+  storeName: string;
+  canPostToStore: boolean;
   fcmTokens: string[];
   updatedAt?: Date | null;
 }
@@ -34,9 +62,11 @@ export interface AttachmentMeta {
   size: number;
 }
 
-export interface GroupTask {
+export interface SharedTask {
   id: string;
-  groupId: string;
+  groupId?: string;
+  storeCode?: string;
+  storeName?: string;
   title: string;
   description: string;
   icon: string;
@@ -51,12 +81,18 @@ export interface GroupTask {
   updatedAt?: Date | null;
 }
 
+export type GroupTask = SharedTask;
+export type StoreTask = SharedTask;
+
 export interface TaskOverride {
   taskId: string;
+  scope?: 'group' | 'store';
   uid?: string;
+  userChapa?: string;
   userEmail?: string;
   userName?: string;
   groupId?: string;
+  storeCode?: string;
   status: TaskStatus;
   customDueDate: Date | null;
   readAt: Date | null;
@@ -83,6 +119,8 @@ export interface DisplayTask {
   id: string;
   source: TaskTab;
   groupId?: string;
+  storeCode?: string;
+  storeName?: string;
   title: string;
   description: string;
   icon: string;
@@ -111,7 +149,7 @@ export interface AiParsedTask {
 }
 
 export interface AiSmartFilter {
-  targetTab: 'group' | 'individual' | 'all';
+  targetTab: 'group' | 'store' | 'individual' | 'all';
   priority: TaskPriority | 'all';
   status: TaskStatus | 'all';
   dateScope: 'today' | 'tomorrow' | 'overdue' | 'all';

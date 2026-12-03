@@ -36,7 +36,7 @@ export const TaskRow: React.FC<TaskRowProps> = ({
     minute: '2-digit',
   }).format(task.effectiveDueDate);
 
-  const isGlobalAdminRow = isAdminMode && task.source === 'group';
+  const isGlobalAdminRow = isAdminMode && (task.source === 'group' || task.source === 'store');
 
   // Cores Semânticas Auxiliares (PRD 2.1):
   // Verde (#16A34A) concluído | Laranja (#EA580C) reagendado/atrasado | Cinza (#64748B) pendente

@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import {
   Users,
+  Store,
   User,
   Sparkles,
   Plus,
@@ -31,6 +32,7 @@ import {
   DisplayTask,
   GroupTask,
   IndividualTask,
+  StoreTask,
   TaskOverride,
   TaskTab,
 } from '../types';
@@ -68,10 +70,33 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onCloseAiModalRequest,
 }) => {
   const { profile } = useAuth();
-  const { isAdminMode, canCreateGroupTask, canEditGroupGlobal } = useAdminMode();
+  const {
+    isAdminMode,
+    hasGroupAccess,
+    hasStoreAccess,
+    canCreateGroupTask,
+    canCreateStoreTask,
+    canEditGroupGlobal,
+    canEditStoreGlobal,
+  } = useAdminMode();
 
-  const [activeTab, setActiveTab] = useState<TaskTab>('group');
+  const [activeTab, setActiveTab] = useState<TaskTab>(() => {
+    if (hasGroupAccess) return 'group';
+    if (hasStoreAccess) return 'store';
+    return 'individual';
+  });
+
+  // Garante que a aba ativa respeite o acesso liberado pelo Gestor Master
+  useEffect(() => {
+    if (activeTab === 'group' && !hasGroupAccess) {
+      setActiveTab(hasStoreAccess ? 'store' : 'individual');
+    } else if (activeTab === 'store' && !hasStoreAccess) {
+      setActiveTab(hasGroupAccess ? 'group' : 'individual');
+    }
+  }, [activeTab, hasGroupAccess, hasStoreAccess]);
+
   const [groupTasks, setGroupTasks] = useState<GroupTask[]>([]);
+  const [storeTasks, setStoreTasks] = useState<StoreTask[]>([]);
   const [overridesMap, setOverridesMap] = useState<Record<string, TaskOverride>>({});
   const [individualTasks, setIndividualTasks] = useState<IndividualTask[]>([]);
 
@@ -85,12 +110,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [formDraft, setFormDraft] = useState<TaskFormDraft | null>(null);
 
   const [activeSmartFilter, setActiveSmartFilter] = useState<AiSmartFilter | null>(null);
-  const [seedingDemo, setSeedingDemo] = useState<boolean>(false);
   const [aiDirectOpenState, setAiDirectOpen] = useState<boolean>(false);
 
-  // 1. Escuta em tempo real das tarefas do Grupo (usando índice composto groupId ASC + dueDate ASC)
+  // 1. Escuta tarefas do GRUPO (ex: GGL 04) — somente para colaboradores selecionados pelo Gestor Master
   useEffect(() => {
-    if (!profile?.groupId) return;
+    if (!hasGroupAccess || !profile?.groupId) {
+      setGroupTasks([]);
+      return;
+    }
     const q = query(
       collection(db, 'group_tasks'),
       where('groupId', '==', profile.groupId),
@@ -123,9 +150,51 @@ export const Dashboard: React.FC<DashboardProps> = ({
     });
 
     return () => unsub();
-  }, [profile?.groupId]);
+  }, [hasGroupAccess, profile?.groupId]);
 
-  // 2. Escuta dos overrides individuais (/users/{uid}/task_overrides)
+  // 2. Escuta tarefas da LOJA (ex: 730 São José dos Pinhais) — estritamente isoladas por storeCode
+  useEffect(() => {
+    if (!hasStoreAccess || !profile?.storeCode) {
+      setStoreTasks([]);
+      return;
+    }
+    const q = query(
+      collection(db, 'store_tasks'),
+      where('storeCode', '==', profile.storeCode),
+      orderBy('dueDate', 'asc')
+    );
+
+    const unsub = onSnapshot(q, (snap) => {
+      const items: StoreTask[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        items.push({
+          id: docSnap.id,
+          storeCode: d.storeCode,
+          storeName: d.storeName || profile.storeName,
+          groupId: d.groupId || '',
+          title: d.title || '',
+          description: d.description || '',
+          icon: d.icon || 'ClipboardCheck',
+          dueDate: d.dueDate?.toDate ? d.dueDate.toDate() : new Date(),
+          priority: d.priority || 'media',
+          forceRead: Boolean(d.forceRead),
+          reminders: Array.isArray(d.reminders)
+            ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
+            : [],
+          attachments: Array.isArray(d.attachments) ? d.attachments : [],
+          createdBy: d.createdBy || '',
+          createdByName: d.createdByName || '',
+          createdAt: d.createdAt?.toDate ? d.createdAt.toDate() : new Date(),
+        });
+      });
+      setStoreTasks(items);
+    });
+
+    return () => unsub();
+  }, [hasStoreAccess, profile?.storeCode, profile?.storeName]);
+
+  // 3. Escuta overrides individuais (/users/{uid}/task_overrides) p/ Grupo e Loja
   useEffect(() => {
     if (!profile?.uid) return;
     const unsub = onSnapshot(
@@ -136,6 +205,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           const d = docSnap.data();
           map[docSnap.id] = {
             taskId: docSnap.id,
+            scope: d.scope,
             status: d.status || 'pending',
             customDueDate: d.customDueDate?.toDate ? d.customDueDate.toDate() : null,
             readAt: d.readAt?.toDate ? d.readAt.toDate() : null,
@@ -148,7 +218,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return () => unsub();
   }, [profile?.uid]);
 
-  // 3. Escuta da agenda individual privada (/users/{uid}/individual_tasks)
+  // 4. Escuta da agenda individual privada (/users/{uid}/individual_tasks)
   useEffect(() => {
     if (!profile?.uid) return;
     const q = query(
@@ -178,7 +248,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return () => unsub();
   }, [profile?.uid]);
 
-  // Mescla GroupTasks + TaskOverrides individuais
   const mergedGroupTasks: DisplayTask[] = useMemo(() => {
     return groupTasks.map((gt) => {
       const ov = overridesMap[gt.id];
@@ -206,6 +275,35 @@ export const Dashboard: React.FC<DashboardProps> = ({
     });
   }, [groupTasks, overridesMap, isAdminMode]);
 
+  const mergedStoreTasks: DisplayTask[] = useMemo(() => {
+    return storeTasks.map((st) => {
+      const ov = overridesMap[st.id];
+      const effectiveDue = !isAdminMode && ov?.customDueDate ? ov.customDueDate : st.dueDate;
+      return {
+        id: st.id,
+        source: 'store',
+        storeCode: st.storeCode,
+        storeName: st.storeName,
+        groupId: st.groupId,
+        title: st.title,
+        description: st.description,
+        icon: st.icon,
+        baseDueDate: st.dueDate,
+        effectiveDueDate: effectiveDue,
+        priority: st.priority,
+        status: ov?.status || 'pending',
+        forceRead: st.forceRead,
+        readAt: ov?.readAt || null,
+        completedAt: ov?.completedAt || null,
+        reminders: st.reminders,
+        attachments: st.attachments,
+        createdBy: st.createdBy,
+        createdByName: st.createdByName,
+        isOverridden: Boolean(ov?.customDueDate),
+      };
+    });
+  }, [storeTasks, overridesMap, isAdminMode]);
+
   const mergedIndividualTasks: DisplayTask[] = useMemo(() => {
     return individualTasks.map((it) => ({
       id: it.id,
@@ -226,19 +324,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }));
   }, [individualTasks]);
 
-  // Tarefas com forceRead === true ainda não confirmadas pelo colaborador (Banner Amarelo Fixo PRD 7)
+  // Banner Amarelo Fixo p/ tarefas forceRead pendentes (Grupo + Loja)
   const pendingForceReadTasks = useMemo(
-    () => mergedGroupTasks.filter((t) => t.forceRead && !t.readAt),
-    [mergedGroupTasks]
+    () =>
+      [...mergedGroupTasks, ...mergedStoreTasks].filter((t) => t.forceRead && !t.readAt),
+    [mergedGroupTasks, mergedStoreTasks]
   );
 
-  // Filtragem por data selecionada ou por Filtro Inteligente de IA
   const visibleTasks = useMemo(() => {
     const basePool =
       activeSmartFilter && activeSmartFilter.targetTab === 'all'
-        ? [...mergedGroupTasks, ...mergedIndividualTasks]
+        ? [...mergedGroupTasks, ...mergedStoreTasks, ...mergedIndividualTasks]
         : activeTab === 'group'
         ? mergedGroupTasks
+        : activeTab === 'store'
+        ? mergedStoreTasks
         : mergedIndividualTasks;
 
     const now = new Date();
@@ -299,6 +399,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     });
   }, [
     mergedGroupTasks,
+    mergedStoreTasks,
     mergedIndividualTasks,
     activeTab,
     selectedDate,
@@ -313,6 +414,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [mergedGroupTasks, selectedDate]
   );
 
+  const storeDayPendingCount = useMemo(
+    () =>
+      mergedStoreTasks.filter(
+        (t) => isSameCalendarDay(t.effectiveDueDate, selectedDate) && t.status !== 'done'
+      ).length,
+    [mergedStoreTasks, selectedDate]
+  );
+
   const individualDayPendingCount = useMemo(
     () =>
       mergedIndividualTasks.filter(
@@ -323,24 +432,35 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const activeSelectedTask: DisplayTask | null = useMemo(() => {
     if (!selectedTaskId) return null;
-    const pool = selectedTaskId.source === 'group' ? mergedGroupTasks : mergedIndividualTasks;
+    const pool =
+      selectedTaskId.source === 'group'
+        ? mergedGroupTasks
+        : selectedTaskId.source === 'store'
+        ? mergedStoreTasks
+        : mergedIndividualTasks;
     return pool.find((t) => t.id === selectedTaskId.id) || null;
-  }, [selectedTaskId, mergedGroupTasks, mergedIndividualTasks]);
+  }, [selectedTaskId, mergedGroupTasks, mergedStoreTasks, mergedIndividualTasks]);
 
-  // Grava confirmação "Li e estou ciente" em task_overrides para auditoria do gestor
+  const buildOverrideIdentity = (task: DisplayTask) => ({
+    taskId: task.id,
+    groupTaskId: task.id,
+    scope: task.source === 'store' ? 'store' : 'group',
+    ...(task.source === 'group' && profile?.groupId ? { groupId: profile.groupId } : {}),
+    ...(task.source === 'store' && profile?.storeCode ? { storeCode: profile.storeCode } : {}),
+    uid: profile!.uid,
+    userChapa: profile!.chapa || '',
+    userEmail: profile!.email,
+    userName: profile!.nickname || profile!.name,
+  });
+
   const handleConfirmRead = async (task: DisplayTask) => {
-    if (!profile || task.source !== 'group') return;
+    if (!profile || (task.source !== 'group' && task.source !== 'store')) return;
     const ref = doc(db, 'users', profile.uid, 'task_overrides', task.id);
     const existing = overridesMap[task.id];
     await setDoc(
       ref,
       {
-        taskId: task.id,
-        groupTaskId: task.id,
-        groupId: profile.groupId,
-        uid: profile.uid,
-        userEmail: profile.email,
-        userName: profile.name,
+        ...buildOverrideIdentity(task),
         status: existing?.status || 'pending',
         readAt: serverTimestamp(),
         ...(existing ? {} : { createdAt: serverTimestamp() }),
@@ -350,23 +470,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
     );
   };
 
-  // Conclusão: Fora do Modo Admin, tarefas de Grupo gravam ESTRITAMENTE em task_overrides
   const handleToggleDone = async (task: DisplayTask) => {
     if (!profile) return;
     const nextDone = task.status !== 'done';
 
-    if (task.source === 'group') {
+    if (task.source === 'group' || task.source === 'store') {
       const ref = doc(db, 'users', profile.uid, 'task_overrides', task.id);
       const existing = overridesMap[task.id];
       await setDoc(
         ref,
         {
-          taskId: task.id,
-          groupTaskId: task.id,
-          groupId: profile.groupId,
-          uid: profile.uid,
-          userEmail: profile.email,
-          userName: profile.name,
+          ...buildOverrideIdentity(task),
           status: nextDone ? 'done' : 'pending',
           completedAt: nextDone ? serverTimestamp() : null,
           ...(existing ? {} : { createdAt: serverTimestamp() }),
@@ -385,13 +499,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
     });
   };
 
-  // Reagendamento: Fora do Modo Admin em tarefas do Grupo, grava APENAS em task_overrides
   const handleReschedule = async (task: DisplayTask, newDate: Date) => {
     if (!profile) return;
 
-    if (task.source === 'group') {
-      if (canEditGroupGlobal) {
-        await updateDoc(doc(db, 'group_tasks', task.id), {
+    if (task.source === 'group' || task.source === 'store') {
+      const isGlobal =
+        (task.source === 'group' && canEditGroupGlobal) ||
+        (task.source === 'store' && canEditStoreGlobal);
+
+      if (isGlobal) {
+        const colName = task.source === 'store' ? 'store_tasks' : 'group_tasks';
+        await updateDoc(doc(db, colName, task.id), {
           dueDate: Timestamp.fromDate(newDate),
           updatedAt: serverTimestamp(),
         });
@@ -403,12 +521,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       await setDoc(
         ref,
         {
-          taskId: task.id,
-          groupTaskId: task.id,
-          groupId: profile.groupId,
-          uid: profile.uid,
-          userEmail: profile.email,
-          userName: profile.name,
+          ...buildOverrideIdentity(task),
           status: 'rescheduled',
           customDueDate: Timestamp.fromDate(newDate),
           ...(existing ? {} : { createdAt: serverTimestamp() }),
@@ -436,6 +549,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
       Timestamp.fromDate(new Date(dueDateObj.getTime() + offsetMin * 60 * 1000))
     );
 
+    const authorDisplay = profile.chapa
+      ? `${profile.chapa} ${profile.nickname || profile.name}`
+      : profile.nickname || profile.name;
+
     if (draft.targetTab === 'group') {
       if (draft.id) {
         await updateDoc(doc(db, 'group_tasks', draft.id), {
@@ -461,12 +578,49 @@ export const Dashboard: React.FC<DashboardProps> = ({
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           createdBy: profile.uid,
-          createdByName: profile.name,
+          createdByName: authorDisplay,
           createdByEmail: profile.email,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
         setActiveTab('group');
+      }
+      return;
+    }
+
+    if (draft.targetTab === 'store') {
+      if (draft.id) {
+        await updateDoc(doc(db, 'store_tasks', draft.id), {
+          title: draft.title,
+          description: draft.description,
+          icon: draft.icon,
+          dueDate: dueTs,
+          priority: draft.priority,
+          forceRead: draft.forceRead,
+          reminders: reminderTimestamps,
+          attachments: draft.attachments,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await addDoc(collection(db, 'store_tasks'), {
+          storeCode: profile.storeCode,
+          storeName: profile.storeName,
+          groupId: profile.groupId || '',
+          title: draft.title,
+          description: draft.description,
+          icon: draft.icon,
+          dueDate: dueTs,
+          priority: draft.priority,
+          forceRead: draft.forceRead,
+          reminders: reminderTimestamps,
+          attachments: draft.attachments,
+          createdBy: profile.uid,
+          createdByName: authorDisplay,
+          createdByEmail: profile.email,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        setActiveTab('store');
       }
       return;
     }
@@ -504,6 +658,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
     if (task.source === 'group') {
       if (!canEditGroupGlobal) return;
       await deleteDoc(doc(db, 'group_tasks', task.id));
+    } else if (task.source === 'store') {
+      if (!canEditStoreGlobal) return;
+      await deleteDoc(doc(db, 'store_tasks', task.id));
     } else {
       await deleteDoc(doc(db, 'users', profile.uid, 'individual_tasks', task.id));
     }
@@ -515,8 +672,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
     const now = new Date();
     base.setHours(Math.min(22, now.getHours() + 1), 0, 0, 0);
 
+    let defaultTab: TaskTab = 'individual';
+    if (activeTab === 'group' && canCreateGroupTask) defaultTab = 'group';
+    else if (activeTab === 'store' && canCreateStoreTask) defaultTab = 'store';
+
     setFormDraft({
-      targetTab: activeTab === 'group' && canCreateGroupTask ? 'group' : 'individual',
+      targetTab: defaultTab,
       title: '',
       description: '',
       icon: 'ClipboardCheck',
@@ -530,8 +691,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const handleAiParsedTask = (parsed: AiParsedTask) => {
+    let tab: TaskTab = 'individual';
+    if (parsed.targetTab === 'group' && canCreateGroupTask) tab = 'group';
+    else if (parsed.targetTab === 'store' && canCreateStoreTask) tab = 'store';
+
     setFormDraft({
-      targetTab: parsed.targetTab === 'group' && canCreateGroupTask ? 'group' : 'individual',
+      targetTab: tab,
       title: parsed.title,
       description: parsed.description,
       icon: parsed.suggestedIcon || 'ClipboardCheck',
@@ -544,64 +709,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setFormOpen(true);
   };
 
-  const handleSeedInitialStoreRoutine = async () => {
-    if (!profile || !canCreateGroupTask) return;
-    setSeedingDemo(true);
-    try {
-      const base = new Date(selectedDate);
-      const makeTime = (h: number, m: number) => {
-        const d = new Date(base);
-        d.setHours(h, m, 0, 0);
-        return Timestamp.fromDate(d);
-      };
-
-      const samples = [
-        {
-          title: 'Comunicado Geral: Nova Campanha Setor Lar & Cama Mesa Banho',
-          description:
-            'Conferir todos os cartazes promocionais amarelos nas ilhas centrais antes da abertura e validar etiquetas eletrônicas.',
-          icon: 'Megaphone',
-          dueDate: makeTime(8, 30),
-          priority: 'alta',
-          forceRead: true,
-        },
-        {
-          title: 'Auditoria de Precificação e Reposição de Grade (Moda Feminina)',
-          description:
-            'Garantir cabides alinhados do PP ao GG e reposição das peças de giro rápido do estoque.',
-          icon: 'Tag',
-          dueDate: makeTime(10, 0),
-          priority: 'alta',
-          forceRead: false,
-        },
-        {
-          title: 'Check-in Tablets Crediário Digital & Biometria',
-          description:
-            'Verificar bateria acima de 80% nos tablets de abordagem e conexão Wi-Fi corporativa.',
-          icon: 'CreditCard',
-          dueDate: makeTime(14, 0),
-          priority: 'media',
-          forceRead: false,
-        },
-      ];
-
-      for (const s of samples) {
-        await addDoc(collection(db, 'group_tasks'), {
-          groupId: profile.groupId,
-          ...s,
-          reminders: [],
-          attachments: [],
-          createdBy: profile.uid,
-          createdByName: profile.name,
-          createdByEmail: profile.email,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } finally {
-      setSeedingDemo(false);
-    }
-  };
+  const visibleTabsCount =
+    (hasGroupAccess ? 1 : 0) + (hasStoreAccess ? 1 : 0) + 1;
 
   return (
     <div
@@ -609,14 +718,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
         isAdminMode ? 'bg-[#FEF2F2]' : 'bg-[#F4F6F9]'
       }`}
     >
-      {/* Banner Amarelo Fixo p/ Tarefas com Confirmação de Leitura Obrigatória (forceRead: true) */}
+      {/* Banner Amarelo Fixo p/ Tarefas com Confirmação de Leitura Obrigatória */}
       {pendingForceReadTasks.length > 0 && (
-        <div className="bg-[#FFCC00] border-b border-amber-400 text-[#003399] px-3 py-2 shadow-xs">
+        <div className="bg-[#FFCC00] border-b border-amber-400 text-[#003399] px-3 py-1.5 shadow-2xs">
           <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
               <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span className="text-xs font-extrabold truncate">
-                Leitura Obrigatória Pendente ({pendingForceReadTasks.length}): “
+                Leitura Obrigatória ({pendingForceReadTasks.length}): “
                 {pendingForceReadTasks[0].title}”
               </span>
             </div>
@@ -625,66 +734,113 @@ export const Dashboard: React.FC<DashboardProps> = ({
               onClick={() =>
                 setSelectedTaskId({
                   id: pendingForceReadTasks[0].id,
-                  source: 'group',
+                  source: pendingForceReadTasks[0].source,
                 })
               }
               className="px-2.5 py-1 rounded-lg bg-[#003399] text-white text-[11px] font-extrabold shrink-0 cursor-pointer"
             >
-              Ler e Dar Ciência
+              Dar Ciência
             </button>
           </div>
         </div>
       )}
 
       <main className="max-w-5xl mx-auto px-2.5 pt-2 pb-16 space-y-2">
-        {/* Estrutura Compacta de 2 Abas (GRUPO vs INDIVIDUAL) */}
-        <div className="grid grid-cols-2 gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('group');
-              if (activeSmartFilter?.targetTab === 'individual') setActiveSmartFilter(null);
-            }}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
-              activeTab === 'group'
-                ? isAdminMode
-                  ? 'bg-[#B91C1C] text-white shadow-2xs'
-                  : 'bg-[#003399] text-white shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>GRUPO</span>
-            {groupDayPendingCount > 0 && (
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                  activeTab === 'group'
-                    ? 'bg-[#FFCC00] text-[#003399]'
-                    : 'bg-slate-200 text-slate-700'
-                }`}
-              >
-                {groupDayPendingCount}
-              </span>
-            )}
-          </button>
+        {/* Estrutura de 3 Abas: GRUPO (GGL) | LOJA (Unidade) | INDIVIDUAL */}
+        <div
+          className={`grid ${
+            visibleTabsCount === 3
+              ? 'grid-cols-3'
+              : visibleTabsCount === 2
+              ? 'grid-cols-2'
+              : 'grid-cols-1'
+          } gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs`}
+        >
+          {hasGroupAccess && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('group');
+                if (activeSmartFilter && activeSmartFilter.targetTab !== 'group') {
+                  setActiveSmartFilter(null);
+                }
+              }}
+              className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
+                activeTab === 'group'
+                  ? isAdminMode
+                    ? 'bg-[#B91C1C] text-white shadow-2xs'
+                    : 'bg-[#003399] text-white shadow-2xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">GRUPO</span>
+              {groupDayPendingCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black shrink-0 ${
+                    activeTab === 'group'
+                      ? 'bg-[#FFCC00] text-[#003399]'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {groupDayPendingCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {hasStoreAccess && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('store');
+                if (activeSmartFilter && activeSmartFilter.targetTab !== 'store') {
+                  setActiveSmartFilter(null);
+                }
+              }}
+              className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
+                activeTab === 'store'
+                  ? isAdminMode
+                    ? 'bg-[#B91C1C] text-white shadow-2xs'
+                    : 'bg-[#003399] text-white shadow-2xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Store className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">LOJA</span>
+              {storeDayPendingCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black shrink-0 ${
+                    activeTab === 'store'
+                      ? 'bg-[#FFCC00] text-[#003399]'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {storeDayPendingCount}
+                </span>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => {
               setActiveTab('individual');
-              if (activeSmartFilter?.targetTab === 'group') setActiveSmartFilter(null);
+              if (activeSmartFilter && activeSmartFilter.targetTab !== 'individual') {
+                setActiveSmartFilter(null);
+              }
             }}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
               activeTab === 'individual'
                 ? 'bg-[#003399] text-white shadow-2xs'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <User className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>INDIVIDUAL</span>
+            <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">INDIVIDUAL</span>
             {individualDayPendingCount > 0 && (
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black shrink-0 ${
                   activeTab === 'individual'
                     ? 'bg-[#FFCC00] text-[#003399]'
                     : 'bg-slate-200 text-slate-700'
@@ -696,9 +852,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </button>
         </div>
 
+        {/* Sub-identificador discreto do escopo ativo (Grupo GGL 04 / Loja 730 São José dos Pinhais) */}
+        <div className="px-1 flex items-center justify-between text-[11px] font-semibold text-slate-500">
+          <span className="truncate">
+            {activeTab === 'group'
+              ? `Grupo: ${profile?.groupId || ''}`
+              : activeTab === 'store'
+              ? `Unidade: ${profile?.storeCode} ${profile?.storeName || ''}`.trim()
+              : `Agenda Pessoal • ${profile?.chapa ? `${profile.chapa} ` : ''}${
+                  profile?.nickname || profile?.name || ''
+                }`}
+          </span>
+          <span className="shrink-0">{visibleTasks.length} item(ns)</span>
+        </div>
+
         {/* Barra de Filtro Inteligente IA ativo */}
         {activeSmartFilter && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-blue-950 text-white text-xs">
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-blue-950 text-white text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <Sparkles className="w-4 h-4 text-[#FFCC00] shrink-0" aria-hidden="true" />
               <span className="font-semibold truncate">{activeSmartFilter.explanation}</span>
@@ -716,12 +886,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         {/* Lista Compacta de Alta Densidade (~52px por linha) */}
         {visibleTasks.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3">
-            <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#003399] flex items-center justify-center mx-auto">
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-2.5">
+            <div className="w-11 h-11 rounded-2xl bg-blue-50 text-[#003399] flex items-center justify-center mx-auto">
               {activeSmartFilter ? (
-                <CheckCircle2 className="w-6 h-6 text-[#16A34A]" aria-hidden="true" />
+                <CheckCircle2 className="w-5 h-5 text-[#16A34A]" aria-hidden="true" />
               ) : (
-                <ClipboardList className="w-6 h-6" aria-hidden="true" />
+                <ClipboardList className="w-5 h-5" aria-hidden="true" />
               )}
             </div>
             <div>
@@ -729,32 +899,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 {activeSmartFilter
                   ? 'Nenhuma tarefa encontrada para este filtro inteligente'
                   : activeTab === 'group'
-                  ? 'Nenhuma atividade do Grupo programada para esta data'
+                  ? `Nenhuma atividade no Grupo ${profile?.groupId || ''} para esta data`
+                  : activeTab === 'store'
+                  ? `Nenhuma atividade na Loja ${profile?.storeCode || ''} para esta data`
                   : 'Sua agenda individual está livre nesta data'}
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Toque no botão amarelo de IA para criar por voz ou texto em segundos.
+                Toque no botão + ou em IA / Voz para criar uma nova tarefa.
               </p>
             </div>
-
-            {activeTab === 'group' &&
-              groupTasks.length === 0 &&
-              canCreateGroupTask &&
-              !activeSmartFilter && (
-                <button
-                  type="button"
-                  disabled={seedingDemo}
-                  onClick={handleSeedInitialStoreRoutine}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#003399] text-xs font-extrabold transition cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>
-                    {seedingDemo
-                      ? 'Gerando rotina inicial...'
-                      : 'Carregar Rotina Exemplo da Loja'}
-                  </span>
-                </button>
-              )}
           </div>
         ) : (
           <div className="space-y-1.5">
@@ -770,7 +923,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         )}
       </main>
 
-      {/* Botões Flutuantes Compactos (FAB Amarelo Destaque #FFCC00 — IA + Nova Tarefa) */}
+      {/* Botões Flutuantes Compactos */}
       <div
         style={{ bottom: 'max(0.75rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem))' }}
         className="fixed right-3 z-20 flex items-center gap-1.5"
@@ -802,7 +955,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </button>
       </div>
 
-      {/* Modal Assistente IA (acionado pelo FAB ou pelo botão Busca/IA do Header) */}
+      {/* Modal Assistente IA */}
       <AiModalController
         externalRequest={aiModalRequest}
         onCloseExternal={onCloseAiModalRequest}
@@ -810,14 +963,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
         onCloseDirect={() => setAiDirectOpen(false)}
         onParsedTaskReady={handleAiParsedTask}
         onApplySmartFilter={(filter) => {
-          if (filter.targetTab === 'group') setActiveTab('group');
+          if (filter.targetTab === 'group' && hasGroupAccess) setActiveTab('group');
+          if (filter.targetTab === 'store' && hasStoreAccess) setActiveTab('store');
           if (filter.targetTab === 'individual') setActiveTab('individual');
           setActiveSmartFilter(filter);
         }}
         onOpenManualCreate={openBlankTaskModal}
       />
 
-      {/* Gaveta de Detalhamento sob demanda */}
+      {/* Gaveta de Detalhamento */}
       <TaskDetailDrawer
         task={activeSelectedTask}
         onClose={() => setSelectedTaskId(null)}
@@ -827,7 +981,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
         onGoToToday={onGoToToday}
         onEditGlobalTask={
           activeSelectedTask &&
-          (activeSelectedTask.source === 'individual' || canEditGroupGlobal)
+          (activeSelectedTask.source === 'individual' ||
+            (activeSelectedTask.source === 'group' && canEditGroupGlobal) ||
+            (activeSelectedTask.source === 'store' && canEditStoreGlobal))
             ? (t) => {
                 setSelectedTaskId(null);
                 setFormDraft(displayTaskToDraft(t));
@@ -837,7 +993,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
         }
         onDeleteTask={
           activeSelectedTask &&
-          (activeSelectedTask.source === 'individual' || canEditGroupGlobal)
+          (activeSelectedTask.source === 'individual' ||
+            (activeSelectedTask.source === 'group' && canEditGroupGlobal) ||
+            (activeSelectedTask.source === 'store' && canEditStoreGlobal))
             ? handleDeleteTask
             : undefined
         }
@@ -852,7 +1010,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         onSave={handleSaveTaskDraft}
       />
 
-      {/* Visualizador Instantâneo de Anexos (Lightbox WebP + PDF.js + Vídeo + XLSX) */}
+      {/* Visualizador Instantâneo de Anexos */}
       <AttachmentViewer
         attachment={activeAttachment}
         onClose={() => setActiveAttachment(null)}

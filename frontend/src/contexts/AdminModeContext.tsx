@@ -5,8 +5,12 @@ interface AdminModeContextValue {
   isAdminMode: boolean;
   canUseAdminMode: boolean;
   isMaster: boolean;
+  hasGroupAccess: boolean;
+  hasStoreAccess: boolean;
   canCreateGroupTask: boolean;
+  canCreateStoreTask: boolean;
   canEditGroupGlobal: boolean;
+  canEditStoreGlobal: boolean;
   canDemandForceReadAndInsistentReminders: boolean;
   toggleAdminMode: () => void;
   setAdminMode: (active: boolean) => void;
@@ -21,13 +25,15 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const isMaster = profile?.role === 'master';
   const canUseAdminMode = profile?.role === 'admin' || profile?.role === 'master';
 
+  const hasGroupAccess = Boolean(profile?.hasGroupAccess && profile?.groupId);
+  const hasStoreAccess = Boolean(profile?.storeCode);
+
   useEffect(() => {
     if (!canUseAdminMode && isAdminMode) {
       setIsAdminMode(false);
     }
   }, [canUseAdminMode, isAdminMode]);
 
-  // Atualiza barra superior do navegador / PWA iOS & Android em tempo real (#B91C1C vs #003399)
   useEffect(() => {
     const metaTheme = document.getElementById('meta-theme-color');
     if (metaTheme) {
@@ -35,19 +41,23 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   }, [isAdminMode]);
 
-  // Matriz de Permissões (PRD 3.2):
-  // - Criar tarefa do Grupo: Master (Sim), Admin em Modo Admin (Sim), Usuário c/ canPostToGroup (Apenas criar)
   const canCreateGroupTask = Boolean(
-    isMaster ||
-      (profile?.role === 'admin' && isAdminMode) ||
-      profile?.canPostToGroup === true
+    hasGroupAccess &&
+      (isMaster ||
+        (profile?.role === 'admin' && isAdminMode) ||
+        profile?.canPostToGroup === true)
   );
 
-  // - Editar/excluir globalmente tarefa do Grupo (em vez de gravar apenas em task_overrides):
-  //   Somente quando Modo Admin está ATIVO (por Admin ou Master)
-  const canEditGroupGlobal = Boolean(canUseAdminMode && isAdminMode);
+  const canCreateStoreTask = Boolean(
+    hasStoreAccess &&
+      (isMaster ||
+        (profile?.role === 'admin' && isAdminMode) ||
+        profile?.canPostToStore === true)
+  );
 
-  // - Enviar lembretes insistentes / exigir "Ciente": Master ou Admin em Modo Admin
+  const canEditGroupGlobal = Boolean(hasGroupAccess && canUseAdminMode && isAdminMode);
+  const canEditStoreGlobal = Boolean(hasStoreAccess && canUseAdminMode && isAdminMode);
+
   const canDemandForceReadAndInsistentReminders = Boolean(
     isMaster || (profile?.role === 'admin' && isAdminMode)
   );
@@ -58,8 +68,12 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         isAdminMode: canUseAdminMode ? isAdminMode : false,
         canUseAdminMode,
         isMaster,
+        hasGroupAccess,
+        hasStoreAccess,
         canCreateGroupTask,
+        canCreateStoreTask,
         canEditGroupGlobal,
+        canEditStoreGlobal,
         canDemandForceReadAndInsistentReminders,
         toggleAdminMode: () => {
           if (canUseAdminMode) setIsAdminMode((prev) => !prev);
