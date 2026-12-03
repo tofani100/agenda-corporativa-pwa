@@ -20,9 +20,17 @@ import {
   Layers,
   Upload,
   BadgeCheck,
+  Clock,
+  XCircle,
 } from 'lucide-react';
 import { db } from '../services/firebase';
-import { AuthorizedUser, CorporateGroup, StoreUnit, UserRole } from '../types';
+import {
+  AccessRequest,
+  AuthorizedUser,
+  CorporateGroup,
+  StoreUnit,
+  UserRole,
+} from '../types';
 import { useAuth } from '../contexts/AuthContext';
 
 interface MasterPanelProps {
@@ -36,6 +44,10 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
   const [section, setSection] = useState<MasterSection>('users');
 
   const [users, setUsers] = useState<AuthorizedUser[]>([]);
+  const [pendingRequests, setPendingRequests] = useState<AccessRequest[]>([]);
+  const [quickApproveOpts, setQuickApproveOpts] = useState<
+    Record<string, { storeCode: string; hasGroupAccess: boolean; role: UserRole }>
+  >({});
   const [groups, setGroups] = useState<CorporateGroup[]>([]);
   const [stores, setStores] = useState<StoreUnit[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -120,12 +132,90 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
       setStores(list);
     });
 
+    const unsubRequests = onSnapshot(collection(db, 'access_requests'), (snap) => {
+      const list: AccessRequest[] = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        list.push({
+          email: d.id,
+          uid: String(data.uid || ''),
+          name: String(data.name || ''),
+          chapa: String(data.chapa || ''),
+          nickname: String(data.nickname || ''),
+          requestedStore: String(data.requestedStore || ''),
+          photoURL: data.photoURL || null,
+          status: 'pending',
+          requestedAt: data.requestedAt?.toDate ? data.requestedAt.toDate() : null,
+        });
+      });
+      list.sort(
+        (a, b) => (b.requestedAt?.getTime() || 0) - (a.requestedAt?.getTime() || 0)
+      );
+      setPendingRequests(list);
+    });
+
     return () => {
       unsubUsers();
       unsubGroups();
       unsubStores();
+      unsubRequests();
     };
   }, []);
+
+  const getQuickOpt = (req: AccessRequest) => {
+    if (quickApproveOpts[req.email]) return quickApproveOpts[req.email];
+    const detectedStore = stores.find(
+      (s) =>
+        req.requestedStore &&
+        (req.requestedStore.includes(s.code) ||
+          req.requestedStore.toLowerCase().includes(s.name.toLowerCase()))
+    );
+    return {
+      storeCode: detectedStore?.code || profile?.storeCode || stores[0]?.code || '',
+      hasGroupAccess: false,
+      role: 'user' as UserRole,
+    };
+  };
+
+  const handleQuickApprove = async (req: AccessRequest) => {
+    const opt = getQuickOpt(req);
+    const matchedStore = stores.find((s) => s.code === opt.storeCode);
+    const grpName = opt.hasGroupAccess
+      ? matchedStore?.groupId || groups[0]?.name || profile?.groupId || 'GGL 04'
+      : '';
+
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await setDoc(doc(db, 'authorized_users', req.email), {
+        email: req.email,
+        chapa: req.chapa || '',
+        name: req.name || req.email.split('@')[0],
+        nickname: req.nickname || '',
+        role: opt.role,
+        groupId: grpName,
+        hasGroupAccess: Boolean(opt.hasGroupAccess && grpName),
+        canPostToGroup: opt.hasGroupAccess && opt.role !== 'user',
+        storeCode: matchedStore ? matchedStore.code : opt.storeCode,
+        storeName: matchedStore ? matchedStore.name : '',
+        canPostToStore: opt.role !== 'user',
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await deleteDoc(doc(db, 'access_requests', req.email));
+      setFeedback(`Acesso de "${req.name || req.email}" aprovado com sucesso!`);
+    } catch (err: any) {
+      setFeedback(`Erro ao aprovar acesso: ${err?.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRejectRequest = async (req: AccessRequest) => {
+    await deleteDoc(doc(db, 'access_requests', req.email));
+    setFeedback(`Solicitação de "${req.email}" recusada e removida.`);
+  };
 
   const handleAuthorizeUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -383,6 +473,123 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
       {/* SEÇÃO 1: COLABORADORES / WHITELIST (CHAPA + NOME + APELIDO + LOJA + GRUPO) */}
       {section === 'users' && (
         <>
+          {/* FILA DE APROVAÇÃO EM 1 CLIQUE (Colaboradores que tentaram acessar) */}
+          {pendingRequests.length > 0 && (
+            <div className="bg-amber-50 rounded-2xl border-2 border-[#FFCC00] p-3.5 shadow-xs space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#003399] flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Pendentes de Aprovação ({pendingRequests.length})</span>
+                </h2>
+                <span className="text-[10px] font-bold text-slate-600">
+                  Aprovação rápida em 1 clique
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {pendingRequests.map((req) => {
+                  const opt = getQuickOpt(req);
+                  return (
+                    <div
+                      key={req.email}
+                      className="bg-white rounded-xl border border-amber-200 p-3 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {req.chapa && (
+                              <span className="px-1.5 py-0.5 rounded-sm bg-[#003399] text-white font-mono text-[10px] font-bold">
+                                {req.chapa}
+                              </span>
+                            )}
+                            <span className="text-xs font-extrabold text-slate-900">
+                              {req.name || req.email}
+                              {req.nickname ? ` (${req.nickname})` : ''}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 break-all">{req.email}</p>
+                          {req.requestedStore && (
+                            <p className="text-[10px] font-semibold text-[#003399] mt-0.5">
+                              Loja informada: {req.requestedStore}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRejectRequest(req)}
+                          aria-label={`Recusar solicitação de ${req.email}`}
+                          className="p-1 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer shrink-0"
+                        >
+                          <XCircle className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 items-center">
+                        <select
+                          aria-label={`Loja para ${req.email}`}
+                          value={opt.storeCode}
+                          onChange={(e) =>
+                            setQuickApproveOpts((prev) => ({
+                              ...prev,
+                              [req.email]: { ...opt, storeCode: e.target.value },
+                            }))
+                          }
+                          className="px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white"
+                        >
+                          <option value="">Sem Loja</option>
+                          {stores.map((s) => (
+                            <option key={s.code} value={s.code}>
+                              {s.code} {s.name}
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          aria-label={`Perfil para ${req.email}`}
+                          value={opt.role}
+                          onChange={(e) =>
+                            setQuickApproveOpts((prev) => ({
+                              ...prev,
+                              [req.email]: { ...opt, role: e.target.value as UserRole },
+                            }))
+                          }
+                          className="px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white"
+                        >
+                          <option value="user">Colaborador</option>
+                          <option value="admin">Admin</option>
+                        </select>
+
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#003399] cursor-pointer px-1">
+                          <input
+                            type="checkbox"
+                            checked={opt.hasGroupAccess}
+                            onChange={(e) =>
+                              setQuickApproveOpts((prev) => ({
+                                ...prev,
+                                [req.email]: { ...opt, hasGroupAccess: e.target.checked },
+                              }))
+                            }
+                            className="accent-[#003399]"
+                          />
+                          <span>Acesso Grupo</span>
+                        </label>
+
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleQuickApprove(req)}
+                          className="py-1.5 px-3 rounded-lg bg-[#16A34A] hover:brightness-105 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          ✓ Aprovar
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <form
             onSubmit={handleAuthorizeUser}
             className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs space-y-3"
@@ -394,7 +601,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
             <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5">
               <div className="sm:col-span-2">
                 <label htmlFor="wl-email" className="block text-[11px] font-bold text-slate-700 mb-0.5">
-                  E-mail *
+                  E-mail (pessoal ou corporativo) *
                 </label>
                 <input
                   id="wl-email"
@@ -403,7 +610,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                   spellCheck={false}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="colaborador@pernambucanas.com.br"
+                  placeholder="nome.sobrenome@gmail.com"
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
                 />
               </div>
@@ -419,7 +626,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                   maxLength={6}
                   value={chapa}
                   onChange={(e) => setChapa(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="132702"
+                  placeholder="000123"
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono"
                 />
               </div>
@@ -434,7 +641,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Marcos Rogério Tofani"
+                  placeholder="Ana Paula Souza"
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
                 />
               </div>
@@ -448,7 +655,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                   type="text"
                   value={nickname}
                   onChange={(e) => setNickname(e.target.value)}
-                  placeholder="Tofani"
+                  placeholder="Ana"
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
                 />
               </div>

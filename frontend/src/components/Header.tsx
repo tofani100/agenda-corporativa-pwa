@@ -25,6 +25,7 @@ interface HeaderProps {
   onOpenAiSearch: () => void;
   activeView: 'dashboard' | 'master';
   onToggleMasterPanel: () => void;
+  pendingRequestsCount?: number;
   notificationsEnabled: boolean;
   onEnableNotifications: () => void;
 }
@@ -55,6 +56,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAiSearch,
   activeView,
   onToggleMasterPanel,
+  pendingRequestsCount = 0,
   notificationsEnabled,
   onEnableNotifications,
 }) => {
@@ -169,8 +171,16 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => setMenuOpen((v) => !v)}
                 aria-label={`Perfil de ${profile?.name || 'usuário'}`}
                 aria-expanded={menuOpen}
-                className="h-7 pl-1 pr-1.5 sm:pr-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 flex items-center gap-1.5 transition cursor-pointer"
+                className="relative h-7 pl-1 pr-1.5 sm:pr-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 flex items-center gap-1.5 transition cursor-pointer"
               >
+                {isMaster && pendingRequestsCount > 0 && (
+                  <span
+                    title={`${pendingRequestsCount} solicitação(ões) pendente(s)`}
+                    className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#FFCC00] text-[#003399] text-[10px] font-black flex items-center justify-center shadow-xs"
+                  >
+                    {pendingRequestsCount}
+                  </span>
+                )}
                 {profile?.photoURL ? (
                   <img
                     src={profile.photoURL}
@@ -238,11 +248,16 @@ export const Header: React.FC<HeaderProps> = ({
                         className="w-full px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                       >
                         <Users className="w-4 h-4 text-[#003399]" aria-hidden="true" />
-                        <span>
+                        <span className="flex-1">
                           {activeView === 'master'
                             ? 'Voltar para Agenda'
                             : 'Painel Master (Equipe, Grupos e Lojas)'}
                         </span>
+                        {pendingRequestsCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#FFCC00] text-[#003399] text-[10px] font-black">
+                            {pendingRequestsCount}
+                          </span>
+                        )}
                       </button>
                     )}
 

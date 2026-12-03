@@ -27,9 +27,17 @@ import {
 } from '../services/firebase';
 import { UserProfile } from '../types';
 
+export interface PendingApprovalUser {
+  uid: string;
+  email: string;
+  name: string;
+  photoURL: string | null;
+}
+
 interface AuthContextValue {
   firebaseUser: User | null;
   profile: UserProfile | null;
+  pendingApprovalUser: PendingApprovalUser | null;
   loading: boolean;
   unauthorizedMessage: string | null;
   clearUnauthorizedMessage: () => void;
@@ -38,6 +46,12 @@ interface AuthContextValue {
   sendPasswordReset: (email: string) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
   loginWithApple: () => Promise<void>;
+  submitAccessRequestDetails: (details: {
+    chapa: string;
+    name: string;
+    nickname: string;
+    requestedStore: string;
+  }) => Promise<void>;
   logout: () => Promise<void>;
   enableNotifications: () => Promise<boolean>;
 }
@@ -47,6 +61,8 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [pendingApprovalUser, setPendingApprovalUser] =
+    useState<PendingApprovalUser | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [unauthorizedMessage, setUnauthorizedMessage] = useState<string | null>(null);
 
@@ -62,6 +78,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!user || !user.email) {
         setFirebaseUser(null);
         setProfile(null);
+        setPendingApprovalUser(null);
         setLoading(false);
         return;
       }
@@ -72,17 +89,58 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubWhitelist = onSnapshot(
         whitelistRef,
         async (whitelistSnap) => {
-          if (!whitelistSnap.exists() || whitelistSnap.data()?.active !== true) {
+          // Caso 1: Usuário explicitamente bloqueado na Whitelist (active: false)
+          if (whitelistSnap.exists() && whitelistSnap.data()?.active !== true) {
             setProfile(null);
             setFirebaseUser(null);
+            setPendingApprovalUser(null);
             setUnauthorizedMessage(
-              `Acesso não autorizado: o e-mail "${emailLower}" não consta como ativo na Whitelist da unidade. Solicite liberação ao Gestor Master.`
+              `Acesso bloqueado: o e-mail "${emailLower}" foi desativado pelo Gestor Master.`
             );
             setLoading(false);
             await signOut(auth);
             return;
           }
 
+          // Caso 2: Novo colaborador ainda não cadastrado na Whitelist -> registra automaticamente em /access_requests/{email}
+          if (!whitelistSnap.exists()) {
+            try {
+              const reqRef = doc(db, 'access_requests', emailLower);
+              const existingReq = await getDoc(reqRef);
+              await setDoc(
+                reqRef,
+                {
+                  email: emailLower,
+                  uid: user.uid,
+                  name:
+                    (existingReq.exists() && existingReq.data()?.name) ||
+                    user.displayName ||
+                    emailLower.split('@')[0],
+                  photoURL: user.photoURL || null,
+                  status: 'pending',
+                  ...(existingReq.exists() ? {} : { requestedAt: serverTimestamp() }),
+                  updatedAt: serverTimestamp(),
+                },
+                { merge: true }
+              );
+            } catch (reqErr) {
+              console.warn('[Access Request Auto-Register Info]:', reqErr);
+            }
+
+            setProfile(null);
+            setFirebaseUser(user);
+            setPendingApprovalUser({
+              uid: user.uid,
+              email: emailLower,
+              name: user.displayName || '',
+              photoURL: user.photoURL || null,
+            });
+            setUnauthorizedMessage(null);
+            setLoading(false);
+            return;
+          }
+
+          // Caso 3: Usuário autorizado e ativo na Whitelist!
           const authData = whitelistSnap.data();
           const userDocRef = doc(db, 'users', user.uid);
 
@@ -160,6 +218,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           setUnauthorizedMessage(null);
+          setPendingApprovalUser(null);
           setFirebaseUser(user);
           setProfile(syncedProfile);
           setLoading(false);
@@ -168,8 +227,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           console.error('[Whitelist Validation Error]:', err);
           setProfile(null);
           setFirebaseUser(null);
+          setPendingApprovalUser(null);
           setUnauthorizedMessage(
-            `Acesso não autorizado para "${emailLower}". Solicite o pré-cadastro na Whitelist ao Gestor Master.`
+            `Não foi possível validar o acesso de "${emailLower}". Tente novamente ou contate o Gestor Master.`
           );
           setLoading(false);
           await signOut(auth);
@@ -195,18 +255,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (name.trim()) {
       await updateProfile(cred.user, { displayName: name.trim() });
     }
-    const whitelistSnap = await getDoc(doc(db, 'authorized_users', normalizedEmail));
-    if (!whitelistSnap.exists() || whitelistSnap.data()?.active !== true) {
-      try {
-        await cred.user.delete();
-      } catch {
-        await signOut(auth);
-      }
-      setUnauthorizedMessage(
-        `Acesso bloqueado: "${normalizedEmail}" não está autorizado pelo Gestor Master.`
-      );
-      throw new Error('UNAUTHORIZED_WHITELIST');
-    }
+    // O listener onSnapshot acima detectará se já está na Whitelist ou registrará automaticamente em /access_requests
   };
 
   const sendPasswordReset = async (email: string) => {
@@ -223,7 +272,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await signInWithPopup(auth, appleProvider);
   };
 
+  const submitAccessRequestDetails = async (details: {
+    chapa: string;
+    name: string;
+    nickname: string;
+    requestedStore: string;
+  }) => {
+    if (!pendingApprovalUser) return;
+    const reqRef = doc(db, 'access_requests', pendingApprovalUser.email);
+    await setDoc(
+      reqRef,
+      {
+        email: pendingApprovalUser.email,
+        uid: pendingApprovalUser.uid,
+        chapa: details.chapa.replace(/\D/g, '').slice(0, 6),
+        name: details.name.trim(),
+        nickname: details.nickname.trim(),
+        requestedStore: details.requestedStore.trim(),
+        photoURL: pendingApprovalUser.photoURL,
+        status: 'pending',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  };
+
   const logout = async () => {
+    setPendingApprovalUser(null);
     await signOut(auth);
   };
 
@@ -255,6 +330,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         firebaseUser,
         profile,
+        pendingApprovalUser,
         loading,
         unauthorizedMessage,
         clearUnauthorizedMessage: () => setUnauthorizedMessage(null),
@@ -263,6 +339,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sendPasswordReset,
         loginWithGoogle,
         loginWithApple,
+        submitAccessRequestDetails,
         logout,
         enableNotifications,
       }}

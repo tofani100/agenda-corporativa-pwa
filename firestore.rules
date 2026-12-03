@@ -144,6 +144,20 @@ rules_version = '2';
 //      - createdAt: timestamp (required, immutable)
 //      - updatedAt: timestamp | null (optional)
 //
+// 9. Collection: /access_requests/{email}
+//    Document ID: lowercase user email address
+//    Fields:
+//      - email: string (required, <= 254 chars, must match lowercase doc ID)
+//      - uid: string | null (optional, <= 128 chars, must match request.auth.uid if non-empty)
+//      - name: string | null (optional, <= 150 chars)
+//      - chapa: string | null (optional, <= 20 chars)
+//      - nickname: string | null (optional, <= 80 chars)
+//      - requestedStore: string | null (optional, <= 100 chars)
+//      - photoURL: string | null (optional, http/https URL <= 2048 chars)
+//      - status: string (required, strictly 'pending' — requester can never self-approve)
+//      - requestedAt: timestamp | null (optional)
+//      - updatedAt: timestamp | null (optional)
+//
 // NOTE: Raw file storage in Firestore is strictly prohibited per PRD Section 5.
 // ===============================================================
 
@@ -377,6 +391,25 @@ service cloud.firestore {
         && isOptionalString(data, 'createdBy', 254)
         && isOptionalString(data, 'updatedBy', 254)
         && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidAccessRequest(data, emailId) {
+      return hasRequiredFields(data, ['email', 'status'])
+        && hasOnlyAllowedFields(data, [
+          'email', 'uid', 'name', 'chapa', 'nickname',
+          'requestedStore', 'photoURL', 'status', 'requestedAt', 'updatedAt'
+        ])
+        && data.email is string && data.email.size() <= 254 && data.email == emailId
+        && data.status == 'pending'
+        && isOptionalString(data, 'uid', 128)
+        && (!('uid' in data) || data.uid == null || data.uid == '' || data.uid == request.auth.uid)
+        && isOptionalString(data, 'name', 150)
+        && isOptionalString(data, 'chapa', 20)
+        && isOptionalString(data, 'nickname', 80)
+        && isOptionalString(data, 'requestedStore', 100)
+        && (!('photoURL' in data) || data.photoURL == null || data.photoURL == '' || isValidUrl(data.photoURL))
+        && isOptionalTimestamp(data, 'requestedAt')
         && isOptionalTimestamp(data, 'updatedAt');
     }
 
@@ -674,6 +707,16 @@ service cloud.firestore {
         && isValidAuthorizedUser(request.resource.data, email)
         && isImmutableField('createdAt')
         && isImmutableField('email');
+      allow delete: if isMaster();
+    }
+
+    // Solicitações automáticas de acesso à Whitelist (usuário solicita para si; Master aprova/rejeita)
+    match /access_requests/{email} {
+      allow read: if isSignedIn() && (authEmail() == email || isMaster());
+      allow create, update: if isSignedIn()
+        && authEmail() == email
+        && email == email.lower()
+        && isValidAccessRequest(request.resource.data, email);
       allow delete: if isMaster();
     }
 

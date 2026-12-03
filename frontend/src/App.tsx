@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { collection, onSnapshot } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
+import { db } from './services/firebase';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AdminModeProvider, useAdminMode } from './contexts/AdminModeContext';
 import { Login } from './pages/Login';
@@ -15,6 +17,18 @@ const AuthenticatedShell: React.FC = () => {
 
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [activeView, setActiveView] = useState<'dashboard' | 'master'>('dashboard');
+  const [pendingRequestsCount, setPendingRequestsCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!isMaster) {
+      setPendingRequestsCount(0);
+      return;
+    }
+    const unsub = onSnapshot(collection(db, 'access_requests'), (snap) => {
+      setPendingRequestsCount(snap.size);
+    });
+    return () => unsub();
+  }, [isMaster]);
   const [aiModalRequest, setAiModalRequest] = useState<{
     open: boolean;
     mode: 'create' | 'filter';
@@ -65,6 +79,7 @@ const AuthenticatedShell: React.FC = () => {
         onSelectDate={(d) => setSelectedDate(d)}
         onOpenAiSearch={() => setAiModalRequest({ open: true, mode: 'filter' })}
         activeView={activeView}
+        pendingRequestsCount={pendingRequestsCount}
         onToggleMasterPanel={() =>
           isMaster &&
           setActiveView((v) => (v === 'master' ? 'dashboard' : 'master'))

@@ -19,6 +19,19 @@ export interface StoreUnit {
   createdAt?: Date | null;
 }
 
+export interface AccessRequest {
+  email: string;
+  uid?: string;
+  name: string;
+  chapa: string;
+  nickname: string;
+  requestedStore: string;
+  photoURL: string | null;
+  status: 'pending';
+  requestedAt?: Date | null;
+  updatedAt?: Date | null;
+}
+
 export interface AuthorizedUser {
   email: string;
   chapa?: string;          // código de 6 dígitos ex: "132702"
