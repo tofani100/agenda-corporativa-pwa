@@ -125,8 +125,8 @@ export const TaskRow: React.FC<TaskRowProps> = ({
         </p>
       </div>
 
-      {/* 4. [Horário / Prazo] */}
-      <div className={`flex items-center gap-1 text-xs font-semibold shrink-0 ${statusColor}`}>
+      {/* 4. [Horário / Prazo] — oculto no mobile para dar mais espaço ao texto */}
+      <div className={`hidden sm:flex items-center gap-1 text-xs font-semibold shrink-0 ${statusColor}`}>
         {isRescheduled ? (
           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
         ) : (
@@ -135,8 +135,17 @@ export const TaskRow: React.FC<TaskRowProps> = ({
         <span>{timeFormatted}</span>
       </div>
 
-      {/* 5. [Indicador de Status / Anexo / Urgência] */}
+      {/* 5. [Indicador de Status / Atrasada / Ciência] */}
       <div className="flex items-center gap-1 shrink-0">
+        {isOverdue && (
+          <span
+            title="Tarefa com data vencida e ainda não concluída"
+            className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-[#DC2626] text-white text-[10px] font-extrabold uppercase tracking-tight"
+          >
+            Atrasada
+          </span>
+        )}
+
         {needsForceRead && (
           <span
             title="Confirmação de leitura obrigatória"
@@ -147,7 +156,7 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           </span>
         )}
 
-        {!isDone && task.priority === 'alta' && !needsForceRead && (
+        {!isDone && task.priority === 'alta' && !needsForceRead && !isOverdue && (
           <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-[#FFCC00] text-[#003399] text-[10px] font-extrabold uppercase">
             Alta
           </span>
@@ -157,11 +166,11 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" title="Concluída" />
         ) : isOverdue || isRescheduled ? (
           <AlertCircle
-            className="w-4 h-4 text-[#EA580C]"
+            className="hidden sm:block w-4 h-4 text-[#EA580C]"
             aria-label={isOverdue ? 'Atrasada' : 'Reagendada'}
           />
         ) : (
-          <span className="w-2 h-2 rounded-full bg-[#64748B]/50" title="Pendente" />
+          <span className="hidden sm:block w-2 h-2 rounded-full bg-[#64748B]/50" title="Pendente" />
         )}
       </div>
     </div>

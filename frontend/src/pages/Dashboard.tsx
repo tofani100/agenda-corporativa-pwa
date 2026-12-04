@@ -64,6 +64,21 @@ function isSameCalendarDay(a: Date, b: Date): boolean {
   );
 }
 
+function startOfCalendarDay(d: Date): number {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+function isTaskVisibleOnDate(task: DisplayTask, targetDate: Date): boolean {
+  if (isSameCalendarDay(task.effectiveDueDate, targetDate)) {
+    return true;
+  }
+  // Tarefas não concluídas de dias anteriores acumulam automaticamente para o dia seguinte
+  if (task.status !== 'done') {
+    return startOfCalendarDay(task.effectiveDueDate) < startOfCalendarDay(targetDate);
+  }
+  return false;
+}
+
 export const Dashboard: React.FC<DashboardProps> = ({
   selectedDate,
   onGoToToday,
@@ -444,7 +459,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         return true;
       }
 
-      return isSameCalendarDay(t.effectiveDueDate, selectedDate);
+      return isTaskVisibleOnDate(t, selectedDate);
     });
 
     const priorityRank = { alta: 0, media: 1, baixa: 2 };
@@ -468,7 +483,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const groupDayPendingCount = useMemo(
     () =>
       mergedGroupTasks.filter(
-        (t) => isSameCalendarDay(t.effectiveDueDate, selectedDate) && t.status !== 'done'
+        (t) => isTaskVisibleOnDate(t, selectedDate) && t.status !== 'done'
       ).length,
     [mergedGroupTasks, selectedDate]
   );
@@ -476,7 +491,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const storeDayPendingCount = useMemo(
     () =>
       mergedStoreTasks.filter(
-        (t) => isSameCalendarDay(t.effectiveDueDate, selectedDate) && t.status !== 'done'
+        (t) => isTaskVisibleOnDate(t, selectedDate) && t.status !== 'done'
       ).length,
     [mergedStoreTasks, selectedDate]
   );
@@ -484,7 +499,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const individualDayPendingCount = useMemo(
     () =>
       mergedIndividualTasks.filter(
-        (t) => isSameCalendarDay(t.effectiveDueDate, selectedDate) && t.status !== 'done'
+        (t) => isTaskVisibleOnDate(t, selectedDate) && t.status !== 'done'
       ).length,
     [mergedIndividualTasks, selectedDate]
   );

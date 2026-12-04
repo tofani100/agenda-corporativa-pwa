@@ -217,6 +217,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   };
 
   const isDone = task?.status === 'done';
+  const isOverdue = Boolean(
+    task && !isDone && task.effectiveDueDate.getTime() < Date.now()
+  );
   const needsForceRead = Boolean(task?.forceRead && !task?.readAt);
   const isSharedTask = task?.source === 'group' || task?.source === 'store';
   const isGroupGlobalContext = Boolean(
@@ -243,10 +246,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-white/15 whitespace-nowrap">
                   {task.source === 'group'
-                    ? `Grupo ${task.groupId || ''}`.trim()
+                    ? `${task.groupId || 'GGL'}`.trim()
                     : task.source === 'store'
                     ? `Loja ${task.storeCode || ''}`.trim()
-                    : 'Individual'}
+                    : 'Eu'}
                 </span>
                 <span
                   className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-sm whitespace-nowrap ${
@@ -303,8 +306,8 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             </div>
           </div>
 
-          {/* Corpo de Alta Densidade (máximo de informação visível sem rolar) */}
-          <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
+          {/* Corpo de Alta Densidade (máximo de informação visível sem rolar, sem estouro horizontal) */}
+          <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3.5 py-3 space-y-2.5">
             {/* Confirmação Obrigatória "Li e estou ciente" */}
             {task.forceRead && (
               <div
@@ -365,12 +368,20 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 className={`px-2 py-0.5 rounded-full font-extrabold uppercase text-[10px] shrink-0 ${
                   isDone
                     ? 'bg-green-100 text-[#16A34A]'
+                    : isOverdue
+                    ? 'bg-[#DC2626] text-white'
                     : task.status === 'rescheduled'
                     ? 'bg-orange-100 text-[#EA580C]'
                     : 'bg-slate-200 text-[#64748B]'
                 }`}
               >
-                {isDone ? 'Concluída' : task.status === 'rescheduled' ? 'Reagendada' : 'Pendente'}
+                {isDone
+                  ? 'Concluída'
+                  : isOverdue
+                  ? 'Atrasada'
+                  : task.status === 'rescheduled'
+                  ? 'Reagendada'
+                  : 'Pendente'}
               </span>
             </div>
 
@@ -599,16 +610,20 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               )}
           </div>
 
-          {/* Rodapé Compacto em Linha Única (zero desperdício vertical) */}
-          <div className="px-2.5 py-2 bg-[#F4F6F9] border-t border-slate-200 shrink-0 safe-bottom">
-            <div className="flex items-center justify-between gap-1.5">
-              <form method="dialog" className="shrink-0">
+          {/* Rodapé Responsivo ajustado 100% à largura da tela (sem estouro no mobile) */}
+          <div className="w-full max-w-full px-2 py-2 bg-[#F4F6F9] border-t border-slate-200 shrink-0 safe-bottom overflow-hidden">
+            <div
+              className={`grid ${
+                isGroupGlobalContext ? 'grid-cols-2' : 'grid-cols-4'
+              } gap-1.5 w-full`}
+            >
+              <form method="dialog" className="min-w-0">
                 <button
                   type="submit"
-                  className="inline-flex items-center justify-center gap-1 h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                  className="w-full min-w-0 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1.5 sm:h-9 px-1 sm:px-2.5 rounded-lg bg-white border border-slate-300 text-[10px] sm:text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Voltar</span>
+                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Voltar</span>
                 </button>
               </form>
 
@@ -618,10 +633,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   onGoToToday();
                   onClose();
                 }}
-                className="inline-flex items-center justify-center gap-1 h-9 px-2.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-[#003399] hover:bg-blue-50 cursor-pointer whitespace-nowrap"
+                className="w-full min-w-0 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1.5 sm:h-9 px-1 sm:px-2.5 rounded-lg bg-white border border-slate-300 text-[10px] sm:text-xs font-bold text-[#003399] hover:bg-blue-50 cursor-pointer"
               >
-                <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Hoje</span>
+                <CalendarCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">Hoje</span>
               </button>
 
               {!isGroupGlobalContext && (
@@ -629,10 +644,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowReschedulePicker((v) => !v)}
-                    className="inline-flex items-center justify-center gap-1 h-9 px-2.5 rounded-lg bg-orange-50 border border-orange-300 text-[#EA580C] text-xs font-bold hover:bg-orange-100 cursor-pointer whitespace-nowrap"
+                    className="w-full min-w-0 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1.5 sm:h-9 px-1 sm:px-2.5 rounded-lg bg-orange-50 border border-orange-300 text-[#EA580C] text-[10px] sm:text-xs font-bold hover:bg-orange-100 cursor-pointer"
                   >
-                    <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Reagendar</span>
+                    <CalendarClock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Reagendar</span>
                   </button>
 
                   <button
@@ -644,14 +659,14 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                         : undefined
                     }
                     onClick={() => onToggleDone(task)}
-                    className={`flex-1 inline-flex items-center justify-center gap-1 h-9 px-3 rounded-lg text-xs font-extrabold transition cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                    className={`w-full min-w-0 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1.5 sm:h-9 px-1 sm:px-2.5 rounded-lg text-[10px] sm:text-xs font-extrabold transition cursor-pointer disabled:opacity-50 ${
                       isDone
                         ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
                         : 'bg-[#16A34A] text-white hover:brightness-105 shadow-2xs'
                     }`}
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{isDone ? 'Reabrir' : 'Concluir'}</span>
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{isDone ? 'Reabrir' : 'Concluir'}</span>
                   </button>
                 </>
               )}

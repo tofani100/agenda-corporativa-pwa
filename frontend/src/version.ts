@@ -1,4 +1,4 @@
-export const APP_VERSION = 'V-18';
+export const APP_VERSION = 'V-19';
 export const APP_RELEASE_DATE = '02/12/2026';
 
 export type AppEnvironment = 'dev' | 'prod';
