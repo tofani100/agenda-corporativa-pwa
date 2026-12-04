@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
 import { db } from './services/firebase';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
@@ -13,22 +13,47 @@ import { VersionFooter } from './components/VersionFooter';
 
 const AuthenticatedShell: React.FC = () => {
   const { profile, loading, enableNotifications } = useAuth();
-  const { isMaster, isAdminMode } = useAdminMode();
+  const {
+    isMaster,
+    isRegionalDirector,
+    isStoreManager,
+    canManageApprovals,
+    isAdminMode,
+  } = useAdminMode();
 
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [activeView, setActiveView] = useState<'dashboard' | 'master'>('dashboard');
   const [pendingRequestsCount, setPendingRequestsCount] = useState<number>(0);
 
   useEffect(() => {
-    if (!isMaster) {
+    if (!canManageApprovals || !profile) {
       setPendingRequestsCount(0);
       return;
     }
-    const unsub = onSnapshot(collection(db, 'access_requests'), (snap) => {
-      setPendingRequestsCount(snap.size);
-    });
+    const q = isMaster
+      ? collection(db, 'access_requests')
+      : isRegionalDirector
+      ? query(
+          collection(db, 'access_requests'),
+          where('requestedGroupId', '==', profile.groupId)
+        )
+      : query(
+          collection(db, 'access_requests'),
+          where('requestedStoreCode', '==', profile.storeCode),
+          where('isRegionalOnly', '==', false)
+        );
+
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setPendingRequestsCount(snap.size);
+      },
+      () => {
+        setPendingRequestsCount(0);
+      }
+    );
     return () => unsub();
-  }, [isMaster]);
+  }, [canManageApprovals, isMaster, isRegionalDirector, isStoreManager, profile]);
   const [aiModalRequest, setAiModalRequest] = useState<{
     open: boolean;
     mode: 'create' | 'filter';
@@ -81,7 +106,7 @@ const AuthenticatedShell: React.FC = () => {
         activeView={activeView}
         pendingRequestsCount={pendingRequestsCount}
         onToggleMasterPanel={() =>
-          isMaster &&
+          canManageApprovals &&
           setActiveView((v) => (v === 'master' ? 'dashboard' : 'master'))
         }
         notificationsEnabled={notificationsActive}
@@ -91,7 +116,7 @@ const AuthenticatedShell: React.FC = () => {
         }}
       />
 
-      {activeView === 'master' && isMaster ? (
+      {activeView === 'master' && canManageApprovals ? (
         <div className="flex-1">
           <MasterPanel onBack={() => setActiveView('dashboard')} />
         </div>

@@ -5,6 +5,10 @@ interface AdminModeContextValue {
   isAdminMode: boolean;
   canUseAdminMode: boolean;
   isMaster: boolean;
+  isRegionalDirector: boolean;
+  isStoreManager: boolean;
+  canManageApprovals: boolean;
+  canSwitchStore: boolean;
   hasGroupAccess: boolean;
   hasStoreAccess: boolean;
   canCreateGroupTask: boolean;
@@ -23,10 +27,26 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isAdminMode, setIsAdminMode] = useState<boolean>(false);
 
   const isMaster = profile?.role === 'master';
-  const canUseAdminMode = profile?.role === 'admin' || profile?.role === 'master';
+  const isRegionalDirector = Boolean(
+    !isMaster &&
+      (profile?.role === 'admin' || profile?.jobTitle === 'Diretor Regional') &&
+      profile?.groupId
+  );
+  const isStoreManager = Boolean(
+    !isMaster &&
+      !isRegionalDirector &&
+      profile?.jobTitle === 'Gerente' &&
+      profile?.storeCode
+  );
+  const canUseAdminMode =
+    profile?.role === 'admin' ||
+    profile?.role === 'master' ||
+    profile?.jobTitle === 'Diretor Regional';
+  const canManageApprovals = isMaster || isRegionalDirector || isStoreManager;
+  const canSwitchStore = isMaster || isRegionalDirector;
 
   const hasGroupAccess = Boolean(profile?.hasGroupAccess && profile?.groupId);
-  const hasStoreAccess = Boolean(profile?.storeCode);
+  const hasStoreAccess = Boolean(profile?.storeCode) || canSwitchStore;
 
   useEffect(() => {
     if (!canUseAdminMode && isAdminMode) {
@@ -44,14 +64,15 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const canCreateGroupTask = Boolean(
     hasGroupAccess &&
       (isMaster ||
-        (profile?.role === 'admin' && isAdminMode) ||
+        (canUseAdminMode && isAdminMode) ||
         profile?.canPostToGroup === true)
   );
 
   const canCreateStoreTask = Boolean(
     hasStoreAccess &&
       (isMaster ||
-        (profile?.role === 'admin' && isAdminMode) ||
+        (canUseAdminMode && isAdminMode) ||
+        isStoreManager ||
         profile?.canPostToStore === true)
   );
 
@@ -59,7 +80,7 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const canEditStoreGlobal = Boolean(hasStoreAccess && canUseAdminMode && isAdminMode);
 
   const canDemandForceReadAndInsistentReminders = Boolean(
-    isMaster || (profile?.role === 'admin' && isAdminMode)
+    isMaster || (canUseAdminMode && isAdminMode)
   );
 
   return (
@@ -68,6 +89,10 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         isAdminMode: canUseAdminMode ? isAdminMode : false,
         canUseAdminMode,
         isMaster,
+        isRegionalDirector,
+        isStoreManager,
+        canManageApprovals,
+        canSwitchStore,
         hasGroupAccess,
         hasStoreAccess,
         canCreateGroupTask,

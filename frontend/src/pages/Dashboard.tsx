@@ -33,6 +33,7 @@ import {
   GroupTask,
   IndividualTask,
   StoreTask,
+  StoreUnit,
   TaskOverride,
   TaskTab,
 } from '../types';
@@ -72,6 +73,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const { profile } = useAuth();
   const {
     isAdminMode,
+    isMaster,
+    canSwitchStore,
     hasGroupAccess,
     hasStoreAccess,
     canCreateGroupTask,
@@ -79,6 +82,62 @@ export const Dashboard: React.FC<DashboardProps> = ({
     canEditGroupGlobal,
     canEditStoreGlobal,
   } = useAdminMode();
+
+  const [availableStores, setAvailableStores] = useState<StoreUnit[]>([]);
+  const [selectedStoreCode, setSelectedStoreCode] = useState<string>(profile?.storeCode || '');
+
+  // Carrega lojas disponíveis para Diretor Regional (da sua GGL) ou Gestor Master (todas)
+  useEffect(() => {
+    if (!canSwitchStore) {
+      setAvailableStores([]);
+      setSelectedStoreCode(profile?.storeCode || '');
+      return;
+    }
+    const q = isMaster
+      ? collection(db, 'stores')
+      : query(collection(db, 'stores'), where('groupId', '==', profile?.groupId || ''));
+
+    const unsub = onSnapshot(q, (snap) => {
+      const list: StoreUnit[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d.active !== false) {
+          list.push({
+            code: String(d.code || docSnap.id),
+            name: String(d.name || ''),
+            groupId: String(d.groupId || ''),
+            active: true,
+          });
+        }
+      });
+      list.sort((a, b) => a.code.localeCompare(b.code, 'pt-BR', { numeric: true }));
+      setAvailableStores(list);
+      setSelectedStoreCode((prev) => {
+        if (prev && list.some((s) => s.code === prev)) return prev;
+        if (profile?.storeCode && list.some((s) => s.code === profile.storeCode)) {
+          return profile.storeCode;
+        }
+        return list[0]?.code || profile?.storeCode || '';
+      });
+    });
+
+    return () => unsub();
+  }, [canSwitchStore, isMaster, profile?.groupId, profile?.storeCode]);
+
+  const activeStoreObj = useMemo(
+    () => availableStores.find((s) => s.code === selectedStoreCode),
+    [availableStores, selectedStoreCode]
+  );
+
+  const activeStoreCode = canSwitchStore
+    ? activeStoreObj?.code || selectedStoreCode || profile?.storeCode || ''
+    : profile?.storeCode || '';
+  const activeStoreName = canSwitchStore
+    ? activeStoreObj?.name || (activeStoreCode === profile?.storeCode ? profile?.storeName || '' : '')
+    : profile?.storeName || '';
+  const activeStoreGroupId = canSwitchStore
+    ? activeStoreObj?.groupId || profile?.groupId || ''
+    : profile?.groupId || '';
 
   const [activeTab, setActiveTab] = useState<TaskTab>(() => {
     if (hasGroupAccess) return 'group';
@@ -152,15 +211,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return () => unsub();
   }, [hasGroupAccess, profile?.groupId]);
 
-  // 2. Escuta tarefas da LOJA (ex: 730 São José dos Pinhais) — estritamente isoladas por storeCode
+  // 2. Escuta tarefas da LOJA (ex: 730 São José dos Pinhais) — isoladas por storeCode (ou loja selecionada pelo Diretor Regional)
   useEffect(() => {
-    if (!hasStoreAccess || !profile?.storeCode) {
+    if (!hasStoreAccess || !activeStoreCode) {
       setStoreTasks([]);
       return;
     }
     const q = query(
       collection(db, 'store_tasks'),
-      where('storeCode', '==', profile.storeCode),
+      where('storeCode', '==', activeStoreCode),
       orderBy('dueDate', 'asc')
     );
 
@@ -171,7 +230,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         items.push({
           id: docSnap.id,
           storeCode: d.storeCode,
-          storeName: d.storeName || profile.storeName,
+          storeName: d.storeName || activeStoreName,
           groupId: d.groupId || '',
           title: d.title || '',
           description: d.description || '',
@@ -192,7 +251,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     });
 
     return () => unsub();
-  }, [hasStoreAccess, profile?.storeCode, profile?.storeName]);
+  }, [hasStoreAccess, activeStoreCode, activeStoreName]);
 
   // 3. Escuta overrides individuais (/users/{uid}/task_overrides) p/ Grupo e Loja
   useEffect(() => {
@@ -603,9 +662,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
         });
       } else {
         await addDoc(collection(db, 'store_tasks'), {
-          storeCode: profile.storeCode,
-          storeName: profile.storeName,
-          groupId: profile.groupId || '',
+          storeCode: activeStoreCode,
+          storeName: activeStoreName,
+          groupId: activeStoreGroupId || profile.groupId || '',
           title: draft.title,
           description: draft.description,
           icon: draft.icon,
@@ -774,7 +833,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               }`}
             >
               <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">GRUPO</span>
+              <span className="truncate">GGL</span>
               {groupDayPendingCount > 0 && (
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] font-black shrink-0 ${
@@ -837,7 +896,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             }`}
           >
             <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">INDIVIDUAL</span>
+            <span className="truncate">Eu</span>
             {individualDayPendingCount > 0 && (
               <span
                 className={`px-1.5 py-0.2 rounded-full text-[10px] font-black shrink-0 ${
@@ -852,17 +911,39 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </button>
         </div>
 
-        {/* Sub-identificador discreto do escopo ativo (Grupo GGL 04 / Loja 730 São José dos Pinhais) */}
-        <div className="px-1 flex items-center justify-between text-[11px] font-semibold text-slate-500">
-          <span className="truncate">
-            {activeTab === 'group'
-              ? `Grupo: ${profile?.groupId || ''}`
-              : activeTab === 'store'
-              ? `Unidade: ${profile?.storeCode} ${profile?.storeName || ''}`.trim()
-              : `Agenda Pessoal • ${profile?.chapa ? `${profile.chapa} ` : ''}${
-                  profile?.nickname || profile?.name || ''
-                }`}
-          </span>
+        {/* Sub-identificador do escopo ativo + Seletor de Loja para Diretor Regional / Master */}
+        <div className="px-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-500">
+          {activeTab === 'store' && canSwitchStore && availableStores.length > 0 ? (
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <Store className="w-3.5 h-3.5 text-[#003399] shrink-0" aria-hidden="true" />
+              <label htmlFor="director-store-switcher" className="sr-only">
+                Escolher loja para acompanhar
+              </label>
+              <select
+                id="director-store-switcher"
+                value={activeStoreCode}
+                onChange={(e) => setSelectedStoreCode(e.target.value)}
+                className="max-w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-extrabold text-[#003399] focus:outline-none focus:border-[#0044CC]"
+              >
+                {availableStores.map((st) => (
+                  <option key={st.code} value={st.code}>
+                    {st.code} {st.name}
+                    {isMaster && st.groupId ? ` (${st.groupId})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <span className="truncate">
+              {activeTab === 'group'
+                ? `GGL: ${profile?.groupId || ''}`
+                : activeTab === 'store'
+                ? `Loja: ${activeStoreCode} ${activeStoreName || ''}`.trim()
+                : `Eu • ${profile?.chapa ? `${profile.chapa} ` : ''}${
+                    profile?.nickname || profile?.name || ''
+                  }`}
+            </span>
+          )}
           <span className="shrink-0">{visibleTasks.length} item(ns)</span>
         </div>
 
@@ -899,10 +980,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 {activeSmartFilter
                   ? 'Nenhuma tarefa encontrada para este filtro inteligente'
                   : activeTab === 'group'
-                  ? `Nenhuma atividade no Grupo ${profile?.groupId || ''} para esta data`
+                  ? `Nenhuma atividade na ${profile?.groupId || 'GGL'} para esta data`
                   : activeTab === 'store'
-                  ? `Nenhuma atividade na Loja ${profile?.storeCode || ''} para esta data`
-                  : 'Sua agenda individual está livre nesta data'}
+                  ? `Nenhuma atividade na Loja ${activeStoreCode || ''} para esta data`
+                  : 'Sua agenda pessoal (Eu) está livre nesta data'}
               </h2>
               <p className="text-xs text-slate-500 mt-1">
                 Toque no botão + ou em IA / Voz para criar uma nova tarefa.
@@ -1006,6 +1087,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <TaskFormModal
         open={formOpen}
         initialDraft={formDraft}
+        activeStoreCode={activeStoreCode}
         onClose={() => setFormOpen(false)}
         onSave={handleSaveTaskDraft}
       />

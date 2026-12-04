@@ -10,11 +10,10 @@ import {
   Clock,
   CheckCircle2,
   LogOut,
-  Store,
   Building2,
 } from 'lucide-react';
 import { db } from '../services/firebase';
-import { CorporateGroup, StoreUnit } from '../types';
+import { CorporateGroup, JOB_TITLE_OPTIONS, JobTitle, StoreUnit } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { VersionFooter } from '../components/VersionFooter';
 
@@ -48,8 +47,8 @@ export const Login: React.FC = () => {
   const [stores, setStores] = useState<StoreUnit[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState<boolean>(false);
 
-  // Formulário obrigatório de solicitação de acesso (GGL + Loja ou Diretor Regional + Chapa + Nome)
-  const [isRegionalOnly, setIsRegionalOnly] = useState<boolean>(false);
+  // Formulário obrigatório de solicitação de acesso (Cargo + GGL + Loja + Chapa + Nome)
+  const [reqJobTitle, setReqJobTitle] = useState<JobTitle>('Assessor de Clientes');
   const [reqGroupId, setReqGroupId] = useState<string>('');
   const [reqStoreCode, setReqStoreCode] = useState<string>('');
   const [reqChapa, setReqChapa] = useState<string>('');
@@ -57,6 +56,8 @@ export const Login: React.FC = () => {
   const [reqNickname, setReqNickname] = useState<string>('');
   const [reqSent, setReqSent] = useState<boolean>(false);
   const [reqError, setReqError] = useState<string | null>(null);
+
+  const isRegionalOnly = reqJobTitle === 'Diretor Regional';
 
   useEffect(() => {
     if (!pendingApprovalUser) return;
@@ -66,7 +67,12 @@ export const Login: React.FC = () => {
     setReqNickname(ex?.nickname || '');
     setReqGroupId(ex?.requestedGroupId || '');
     setReqStoreCode(ex?.requestedStoreCode || '');
-    setIsRegionalOnly(Boolean(ex?.isRegionalOnly));
+    const resolvedTitle = JOB_TITLE_OPTIONS.includes(ex?.jobTitle as JobTitle)
+      ? (ex?.jobTitle as JobTitle)
+      : ex?.isRegionalOnly
+      ? 'Diretor Regional'
+      : 'Assessor de Clientes';
+    setReqJobTitle(resolvedTitle);
     setReqSent(Boolean(ex?.submitted && ex?.requestedGroupId));
     setReqError(null);
 
@@ -223,13 +229,11 @@ export const Login: React.FC = () => {
     setReqError(null);
 
     if (!reqGroupId) {
-      setReqError('Selecione a qual Grupo (GGL) você pertence.');
+      setReqError('Selecione a qual GGL você pertence.');
       return;
     }
     if (!isRegionalOnly && !reqStoreCode) {
-      setReqError(
-        'Selecione a sua Loja (ou marque "Diretor Regional — Somente GGL" caso não pertença a uma loja específica).'
-      );
+      setReqError('Selecione a sua Loja.');
       return;
     }
     if (!reqName.trim()) {
@@ -245,6 +249,7 @@ export const Login: React.FC = () => {
         chapa: reqChapa,
         name: reqName.trim(),
         nickname: reqNickname.trim(),
+        jobTitle: reqJobTitle,
         requestedGroupId: reqGroupId,
         requestedStoreCode: isRegionalOnly ? '' : reqStoreCode,
         requestedStoreName: isRegionalOnly ? '' : matchedStore?.name || '',
@@ -289,11 +294,11 @@ export const Login: React.FC = () => {
                 <div className="p-4 rounded-xl bg-green-50 border border-green-200 space-y-2">
                   <div className="flex items-center gap-2 text-sm font-extrabold text-[#16A34A]">
                     <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
-                    <span>Solicitação enviada ao Gestor Master!</span>
+                    <span>Solicitação enviada para aprovação!</span>
                   </div>
                   <p className="text-xs text-slate-700 leading-relaxed">
-                    Assim que o Gestor Master aprovar seu perfil, esta tela abrirá sua agenda
-                    automaticamente.
+                    Assim que o Gestor Master, Diretor Regional da sua GGL ou Gerente da sua Loja
+                    aprovar seu perfil, esta tela abrirá sua agenda automaticamente.
                   </p>
                 </div>
 
@@ -301,6 +306,10 @@ export const Login: React.FC = () => {
                   <p>
                     <span className="text-slate-500">E-mail:</span>{' '}
                     <strong>{pendingApprovalUser.email}</strong>
+                  </p>
+                  <p>
+                    <span className="text-slate-500">Cargo:</span>{' '}
+                    <strong className="text-[#003399]">{reqJobTitle}</strong>
                   </p>
                   <p>
                     <span className="text-slate-500">Colaborador:</span>{' '}
@@ -311,14 +320,14 @@ export const Login: React.FC = () => {
                     </strong>
                   </p>
                   <p>
-                    <span className="text-slate-500">Grupo (GGL):</span>{' '}
+                    <span className="text-slate-500">GGL:</span>{' '}
                     <strong className="text-[#003399]">{reqGroupId}</strong>
                   </p>
                   <p>
                     <span className="text-slate-500">Unidade / Loja:</span>{' '}
                     <strong>
                       {isRegionalOnly
-                        ? 'Diretor Regional (Somente GGL)'
+                        ? 'Diretor Regional (Acompanha todas as lojas da GGL)'
                         : `${reqStoreCode} ${selectedStoreObj?.name || ''}`}
                     </strong>
                   </p>
@@ -363,46 +372,42 @@ export const Login: React.FC = () => {
                   </div>
                 )}
 
-                {/* 1. Tipo de Atuação: Loja + GGL vs Diretor Regional (Somente GGL) */}
+                {/* 1. Cargo (em ordem de maior frequência na operação) */}
                 <div>
-                  <span className="block text-[11px] font-bold text-slate-700 mb-1">
-                    1. Como você atua na rede? *
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F6F9]">
-                    <button
-                      type="button"
-                      onClick={() => setIsRegionalOnly(false)}
-                      className={`py-2 px-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                        !isRegionalOnly
-                          ? 'bg-[#003399] text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <Store className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Loja + GGL</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsRegionalOnly(true);
+                  <label htmlFor="req-job-title" className="block text-[11px] font-bold text-slate-700 mb-1">
+                    1. Qual é o seu cargo? *
+                  </label>
+                  <select
+                    id="req-job-title"
+                    required
+                    value={reqJobTitle}
+                    onChange={(e) => {
+                      const next = e.target.value as JobTitle;
+                      setReqJobTitle(next);
+                      if (next === 'Diretor Regional') {
                         setReqStoreCode('');
-                      }}
-                      className={`py-2 px-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                        isRegionalOnly
-                          ? 'bg-[#003399] text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Diretor Regional</span>
-                    </button>
-                  </div>
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white focus:outline-none focus:border-[#0044CC]"
+                  >
+                    {JOB_TITLE_OPTIONS.map((title) => (
+                      <option key={title} value={title}>
+                        {title}
+                      </option>
+                    ))}
+                  </select>
+                  {isRegionalOnly && (
+                    <p className="text-[11px] text-[#003399] font-semibold mt-1 flex items-center gap-1">
+                      <Building2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Vinculado à GGL (poderá escolher qualquer loja do grupo para acompanhar).</span>
+                    </p>
+                  )}
                 </div>
 
-                {/* 2. Escolha obrigatória do Grupo (GGL) */}
+                {/* 2. Escolha obrigatória da GGL */}
                 <div>
                   <label htmlFor="req-group" className="block text-[11px] font-bold text-slate-700 mb-1">
-                    2. Qual é a sua GGL (Grupo)? *
+                    2. Qual é a sua GGL? *
                   </label>
                   <select
                     id="req-group"

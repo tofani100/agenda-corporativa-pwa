@@ -42,6 +42,7 @@ rules_version = '2';
 //      - canPostToStore: bool (optional, defaults to false)
 //      - chapa: string | null (optional, <= 20 chars, e.g. "132702")
 //      - nickname: string | null (optional, <= 80 chars, e.g. "Tofani")
+//      - jobTitle: string | null (optional, <= 60 chars, e.g. "Diretor Regional", "Gerente")
 //      - createdAt: timestamp (optional on legacy bootstrap, immutable once set)
 //      - updatedAt: timestamp (optional)
 //      - email: string (optional, must match lowercase doc ID)
@@ -63,6 +64,7 @@ rules_version = '2';
 //      - canPostToStore: bool (optional, RBAC-locked)
 //      - chapa: string | null (optional, <= 20 chars)
 //      - nickname: string | null (optional, <= 80 chars)
+//      - jobTitle: string | null (optional, <= 60 chars, RBAC-locked)
 //      - fcmTokens: list<string> (optional, <= 15 tokens, each 1..1024 chars)
 //      - active: bool (optional)
 //      - uid: string (optional, must match path {uid})
@@ -152,6 +154,7 @@ rules_version = '2';
 //      - name: string | null (optional, <= 150 chars)
 //      - chapa: string | null (optional, <= 20 chars)
 //      - nickname: string | null (optional, <= 80 chars)
+//      - jobTitle: string | null (optional, <= 60 chars)
 //      - requestedStore: string | null (optional, <= 100 chars)
 //      - requestedGroupId: string | null (optional, <= 100 chars)
 //      - requestedStoreCode: string | null (optional, <= 20 chars)
@@ -256,6 +259,30 @@ service cloud.firestore {
         && authDoc != null
         && authDoc.data.get('active', false) == true
         && (authDoc.data.get('role', '') == 'admin' || authDoc.data.get('role', '') == 'master')
+        && authDoc.data.get('storeCode', '') != ''
+        && authDoc.data.get('storeCode', '') == storeCode;
+    }
+
+    function isRegionalDirectorInGroup(groupId) {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && groupId is string
+        && groupId != ''
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (authDoc.data.get('role', '') == 'admin' || authDoc.data.get('jobTitle', '') == 'Diretor Regional')
+        && authDoc.data.get('groupId', '') != ''
+        && authDoc.data.get('groupId', '') == groupId;
+    }
+
+    function isStoreManagerInStore(storeCode) {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && storeCode is string
+        && storeCode != ''
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && authDoc.data.get('jobTitle', '') == 'Gerente'
         && authDoc.data.get('storeCode', '') != ''
         && authDoc.data.get('storeCode', '') == storeCode;
     }
@@ -376,7 +403,7 @@ service cloud.firestore {
       return hasRequiredFields(data, ['role', 'canPostToGroup', 'groupId', 'active'])
         && hasOnlyAllowedFields(data, [
           'email', 'name', 'displayName', 'role', 'canPostToGroup',
-          'groupId', 'active', 'chapa', 'nickname', 'hasGroupAccess',
+          'groupId', 'active', 'chapa', 'nickname', 'jobTitle', 'hasGroupAccess',
           'storeCode', 'storeName', 'canPostToStore',
           'createdAt', 'updatedAt', 'createdBy', 'updatedBy'
         ])
@@ -389,6 +416,7 @@ service cloud.firestore {
         && isOptionalString(data, 'displayName', 150)
         && isOptionalString(data, 'chapa', 20)
         && isOptionalString(data, 'nickname', 80)
+        && isOptionalString(data, 'jobTitle', 60)
         && (!('hasGroupAccess' in data) || data.hasGroupAccess is bool)
         && isOptionalString(data, 'storeCode', 20)
         && isOptionalString(data, 'storeName', 150)
@@ -402,7 +430,7 @@ service cloud.firestore {
     function isValidAccessRequest(data, emailId) {
       return hasRequiredFields(data, ['email', 'status'])
         && hasOnlyAllowedFields(data, [
-          'email', 'uid', 'name', 'chapa', 'nickname',
+          'email', 'uid', 'name', 'chapa', 'nickname', 'jobTitle',
           'requestedStore', 'requestedGroupId', 'requestedStoreCode',
           'requestedStoreName', 'isRegionalOnly', 'submitted',
           'photoURL', 'status', 'requestedAt', 'updatedAt'
@@ -414,6 +442,7 @@ service cloud.firestore {
         && isOptionalString(data, 'name', 150)
         && isOptionalString(data, 'chapa', 20)
         && isOptionalString(data, 'nickname', 80)
+        && isOptionalString(data, 'jobTitle', 60)
         && isOptionalString(data, 'requestedStore', 100)
         && isOptionalString(data, 'requestedGroupId', 100)
         && isOptionalString(data, 'requestedStoreCode', 20)
@@ -429,7 +458,7 @@ service cloud.firestore {
       return hasRequiredFields(data, ['name', 'email', 'role', 'canPostToGroup', 'groupId'])
         && hasOnlyAllowedFields(data, [
           'uid', 'name', 'email', 'photoURL', 'role', 'canPostToGroup',
-          'groupId', 'chapa', 'nickname', 'hasGroupAccess', 'storeCode',
+          'groupId', 'chapa', 'nickname', 'jobTitle', 'hasGroupAccess', 'storeCode',
           'storeName', 'canPostToStore', 'fcmTokens', 'active',
           'createdAt', 'updatedAt', 'lastLoginAt'
         ])
@@ -442,6 +471,7 @@ service cloud.firestore {
         && data.groupId is string && data.groupId.size() <= 100
         && isOptionalString(data, 'chapa', 20)
         && isOptionalString(data, 'nickname', 80)
+        && isOptionalString(data, 'jobTitle', 60)
         && (!('hasGroupAccess' in data) || data.hasGroupAccess is bool)
         && isOptionalString(data, 'storeCode', 20)
         && isOptionalString(data, 'storeName', 150)
@@ -461,6 +491,7 @@ service cloud.firestore {
       let authStoreCode = authDoc != null ? authDoc.data.get('storeCode', '') : '';
       let authHasGroupAccess = authDoc != null ? authDoc.data.get('hasGroupAccess', true) : false;
       let authCanPostStore = authDoc != null ? authDoc.data.get('canPostToStore', false) : false;
+      let authJobTitle = authDoc != null ? authDoc.data.get('jobTitle', '') : '';
       return isSignedIn()
         && authDoc != null
         && authDoc.data.get('active', false) == true
@@ -475,6 +506,7 @@ service cloud.firestore {
             && (!('storeCode' in data) || (data.storeCode == null && authStoreCode == '') || data.storeCode == authStoreCode)
             && (!('hasGroupAccess' in data) || data.hasGroupAccess == authHasGroupAccess)
             && (!('canPostToStore' in data) || authRole == 'admin' || data.canPostToStore == authCanPostStore)
+            && (!('jobTitle' in data) || ((data.jobTitle == null || data.jobTitle == '') && (authJobTitle == null || authJobTitle == '')) || data.jobTitle == authJobTitle)
           )
         );
     }
@@ -487,6 +519,7 @@ service cloud.firestore {
       let authStoreCode = authDoc != null ? authDoc.data.get('storeCode', '') : '';
       let authHasGroupAccess = authDoc != null ? authDoc.data.get('hasGroupAccess', true) : false;
       let authCanPostStore = authDoc != null ? authDoc.data.get('canPostToStore', false) : false;
+      let authJobTitle = authDoc != null ? authDoc.data.get('jobTitle', '') : '';
       return isSignedIn()
         && authDoc != null
         && authDoc.data.get('active', false) == true
@@ -501,6 +534,7 @@ service cloud.firestore {
             && (!('storeCode' in data) || (data.storeCode == null && authStoreCode == '') || data.storeCode == authStoreCode || ('storeCode' in resource.data && data.storeCode == resource.data.storeCode))
             && (!('hasGroupAccess' in data) || data.hasGroupAccess == authHasGroupAccess || ('hasGroupAccess' in resource.data && data.hasGroupAccess == resource.data.hasGroupAccess))
             && (!('canPostToStore' in data) || authRole == 'admin' || data.canPostToStore == authCanPostStore || ('canPostToStore' in resource.data && data.canPostToStore == resource.data.canPostToStore))
+            && (!('jobTitle' in data) || ((data.jobTitle == null || data.jobTitle == '') && (authJobTitle == null || authJobTitle == '')) || data.jobTitle == authJobTitle || ('jobTitle' in resource.data && data.jobTitle == resource.data.jobTitle))
           )
         );
     }
@@ -708,28 +742,71 @@ service cloud.firestore {
       allow delete: if isMaster();
     }
 
-    // Whitelist: somente Master gerencia; usuário lê apenas o próprio registro em minúsculas
+    // Whitelist: Master (global), Diretor Regional (escopo GGL, exceto master) e Gerente (escopo Loja, somente user não-Diretor); usuário lê o próprio registro
     match /authorized_users/{email} {
-      allow read: if isSignedIn() && (authEmail() == email || isMaster());
-      allow create: if isMaster()
-        && email == email.lower()
+      allow read: if isMaster()
+        || (isSignedIn() && authEmail() == email)
+        || isRegionalDirectorInGroup(resource.data.get('groupId', ''))
+        || isStoreManagerInStore(resource.data.get('storeCode', ''));
+      allow create: if email == email.lower()
         && isValidEmail(email)
-        && isValidAuthorizedUser(request.resource.data, email);
-      allow update: if isMaster()
         && isValidAuthorizedUser(request.resource.data, email)
+        && (
+          isMaster()
+          || (
+            isRegionalDirectorInGroup(request.resource.data.get('groupId', ''))
+            && request.resource.data.get('role', '') != 'master'
+          )
+          || (
+            isStoreManagerInStore(request.resource.data.get('storeCode', ''))
+            && request.resource.data.get('role', '') == 'user'
+            && request.resource.data.get('jobTitle', '') != 'Diretor Regional'
+            && request.resource.data.get('groupId', '') == getAuthUserDoc().data.get('groupId', '')
+          )
+        );
+      allow update: if isValidAuthorizedUser(request.resource.data, email)
         && isImmutableField('createdAt')
-        && isImmutableField('email');
+        && isImmutableField('email')
+        && (
+          isMaster()
+          || (
+            isRegionalDirectorInGroup(resource.data.get('groupId', ''))
+            && isRegionalDirectorInGroup(request.resource.data.get('groupId', ''))
+            && resource.data.get('role', '') != 'master'
+            && request.resource.data.get('role', '') != 'master'
+          )
+          || (
+            isStoreManagerInStore(resource.data.get('storeCode', ''))
+            && isStoreManagerInStore(request.resource.data.get('storeCode', ''))
+            && resource.data.get('role', '') == 'user'
+            && request.resource.data.get('role', '') == 'user'
+            && resource.data.get('jobTitle', '') != 'Diretor Regional'
+            && request.resource.data.get('jobTitle', '') != 'Diretor Regional'
+            && request.resource.data.get('groupId', '') == getAuthUserDoc().data.get('groupId', '')
+          )
+        );
       allow delete: if isMaster();
     }
 
-    // Solicitações automáticas de acesso à Whitelist (usuário solicita para si; Master aprova/rejeita)
+    // Solicitações automáticas de acesso à Whitelist (usuário solicita para si; Master, Diretor Regional do GGL ou Gerente da Loja aprovam/rejeitam)
     match /access_requests/{email} {
-      allow read: if isSignedIn() && (authEmail() == email || isMaster());
+      allow read: if isMaster()
+        || (isSignedIn() && authEmail() == email)
+        || isRegionalDirectorInGroup(resource.data.get('requestedGroupId', ''))
+        || (
+          isStoreManagerInStore(resource.data.get('requestedStoreCode', ''))
+          && resource.data.get('isRegionalOnly', false) != true
+        );
       allow create, update: if isSignedIn()
         && authEmail() == email
         && email == email.lower()
         && isValidAccessRequest(request.resource.data, email);
-      allow delete: if isMaster();
+      allow delete: if isMaster()
+        || isRegionalDirectorInGroup(resource.data.get('requestedGroupId', ''))
+        || (
+          isStoreManagerInStore(resource.data.get('requestedStoreCode', ''))
+          && resource.data.get('isRegionalOnly', false) != true
+        );
     }
 
     // Perfil do usuário e suas subcoleções privadas
@@ -792,17 +869,35 @@ service cloud.firestore {
       allow delete: if isAdminInGroup(resource.data.groupId);
     }
 
-    // Tarefas de Loja / Unidade de Negócio (isoladas estritamente por storeCode)
+    // Tarefas de Loja / Unidade de Negócio (isoladas por storeCode; Master e Diretor Regional do GGL também visualizam e gerenciam)
     match /store_tasks/{taskId} {
-      allow read: if isAuthorizedInStore(resource.data.storeCode);
+      allow read: if isMaster()
+        || isAuthorizedInStore(resource.data.get('storeCode', ''))
+        || isRegionalDirectorInGroup(resource.data.get('groupId', ''));
       allow create: if isValidStoreTask(request.resource.data)
-        && canCreateStoreTask(request.resource.data);
-      allow update: if isAdminInStore(resource.data.storeCode)
+        && (
+          (isMaster() && request.resource.data.createdBy == request.auth.uid)
+          || canCreateStoreTask(request.resource.data)
+          || (
+            isRegionalDirectorInGroup(request.resource.data.get('groupId', ''))
+            && request.resource.data.createdBy == request.auth.uid
+            && (!('createdByEmail' in request.resource.data) || request.resource.data.createdByEmail == null || request.resource.data.createdByEmail.lower() == authEmail())
+            && (!('userEmail' in request.resource.data) || request.resource.data.userEmail == null || request.resource.data.userEmail.lower() == authEmail())
+          )
+        );
+      allow update: if (
+          isMaster()
+          || isAdminInStore(resource.data.storeCode)
+          || isRegionalDirectorInGroup(resource.data.get('groupId', ''))
+        )
         && request.resource.data.storeCode == resource.data.storeCode
+        && isImmutableField('groupId')
         && isValidStoreTask(request.resource.data)
         && isImmutableField('createdBy')
         && isImmutableField('createdAt');
-      allow delete: if isAdminInStore(resource.data.storeCode);
+      allow delete: if isMaster()
+        || isAdminInStore(resource.data.storeCode)
+        || isRegionalDirectorInGroup(resource.data.get('groupId', ''));
     }
   }
 }

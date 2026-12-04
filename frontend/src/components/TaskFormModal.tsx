@@ -36,6 +36,7 @@ export interface TaskFormDraft {
 interface TaskFormModalProps {
   open: boolean;
   initialDraft: TaskFormDraft | null;
+  activeStoreCode?: string;
   onClose: () => void;
   onSave: (draft: TaskFormDraft) => Promise<void>;
 }
@@ -67,6 +68,7 @@ export function displayTaskToDraft(task: DisplayTask): TaskFormDraft {
 export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   open,
   initialDraft,
+  activeStoreCode,
   onClose,
   onSave,
 }) => {
@@ -312,7 +314,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Grupo {profile?.groupId ? `(${profile.groupId})` : ''}
+              GGL {profile?.groupId ? `(${profile.groupId})` : ''}
             </button>
 
             <button
@@ -332,7 +334,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Loja {profile?.storeCode ? `(${profile.storeCode})` : ''}
+              LOJA {activeStoreCode || profile?.storeCode ? `(${activeStoreCode || profile?.storeCode})` : ''}
             </button>
 
             <button
@@ -344,7 +346,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Individual
+              Eu
             </button>
           </div>
         )}

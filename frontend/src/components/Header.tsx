@@ -61,7 +61,14 @@ export const Header: React.FC<HeaderProps> = ({
   onEnableNotifications,
 }) => {
   const { profile, logout } = useAuth();
-  const { isAdminMode, canUseAdminMode, isMaster, toggleAdminMode } = useAdminMode();
+  const {
+    isAdminMode,
+    canUseAdminMode,
+    isMaster,
+    isRegionalDirector,
+    canManageApprovals,
+    toggleAdminMode,
+  } = useAdminMode();
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -173,7 +180,7 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-expanded={menuOpen}
                 className="relative h-7 pl-1 pr-1.5 sm:pr-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 flex items-center gap-1.5 transition cursor-pointer"
               >
-                {isMaster && pendingRequestsCount > 0 && (
+                {canManageApprovals && pendingRequestsCount > 0 && (
                   <span
                     title={`${pendingRequestsCount} solicitação(ões) pendente(s)`}
                     className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#FFCC00] text-[#003399] text-[10px] font-black flex items-center justify-center shadow-xs"
@@ -231,14 +238,14 @@ export const Header: React.FC<HeaderProps> = ({
                           {profile.groupId}
                         </span>
                       )}
-                      <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 text-[10px] font-bold uppercase">
-                        {profile?.role}
+                      <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 text-[10px] font-bold">
+                        {profile?.jobTitle || profile?.role?.toUpperCase()}
                       </span>
                     </div>
                   </div>
 
                   <div className="py-1">
-                    {isMaster && (
+                    {canManageApprovals && (
                       <button
                         type="button"
                         onClick={() => {
@@ -251,7 +258,11 @@ export const Header: React.FC<HeaderProps> = ({
                         <span className="flex-1">
                           {activeView === 'master'
                             ? 'Voltar para Agenda'
-                            : 'Painel Master (Equipe, Grupos e Lojas)'}
+                            : isMaster
+                            ? 'Painel Master (GGLs, Lojas e Equipe)'
+                            : isRegionalDirector
+                            ? `Aprovações e Equipe (${profile?.groupId || 'GGL'})`
+                            : `Aprovações e Equipe (Loja ${profile?.storeCode || ''})`}
                         </span>
                         {pendingRequestsCount > 0 && (
                           <span className="px-1.5 py-0.5 rounded-full bg-[#FFCC00] text-[#003399] text-[10px] font-black">

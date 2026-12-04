@@ -3,6 +3,8 @@ import {
   collection,
   doc,
   onSnapshot,
+  query,
+  where,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -28,10 +30,13 @@ import {
   AccessRequest,
   AuthorizedUser,
   CorporateGroup,
+  JOB_TITLE_OPTIONS,
+  JobTitle,
   StoreUnit,
   UserRole,
 } from '../types';
 import { useAuth } from '../contexts/AuthContext';
+import { useAdminMode } from '../contexts/AdminModeContext';
 
 interface MasterPanelProps {
   onBack: () => void;
@@ -41,6 +46,7 @@ type MasterSection = 'users' | 'groups' | 'stores';
 
 export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
   const { profile } = useAuth();
+  const { isMaster, isRegionalDirector, isStoreManager } = useAdminMode();
   const [section, setSection] = useState<MasterSection>('users');
 
   const [users, setUsers] = useState<AuthorizedUser[]>([]);
@@ -48,7 +54,13 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
   const [quickApproveOpts, setQuickApproveOpts] = useState<
     Record<
       string,
-      { groupId: string; storeCode: string; hasGroupAccess: boolean; role: UserRole }
+      {
+        groupId: string;
+        storeCode: string;
+        hasGroupAccess: boolean;
+        role: UserRole;
+        jobTitle: JobTitle;
+      }
     >
   >({});
   const [groups, setGroups] = useState<CorporateGroup[]>([]);
@@ -56,17 +68,22 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
 
-  // Form Colaborador (Whitelist + Chapa + Apelido + Loja + Grupo)
+  // Form Colaborador (Whitelist + Chapa + Apelido + Cargo + Loja + GGL)
   const [email, setEmail] = useState<string>('');
   const [chapa, setChapa] = useState<string>('');
   const [name, setName] = useState<string>('');
   const [nickname, setNickname] = useState<string>('');
+  const [jobTitle, setJobTitle] = useState<JobTitle>('Assessor de Clientes');
   const [role, setRole] = useState<UserRole>('user');
   const [selectedGroupId, setSelectedGroupId] = useState<string>(profile?.groupId || 'GGL 04');
   const [hasGroupAccess, setHasGroupAccess] = useState<boolean>(false);
   const [canPostToGroup, setCanPostToGroup] = useState<boolean>(false);
   const [selectedStoreCode, setSelectedStoreCode] = useState<string>(profile?.storeCode || '');
   const [canPostToStore, setCanPostToStore] = useState<boolean>(false);
+
+  const allowedJobTitles = isStoreManager
+    ? JOB_TITLE_OPTIONS.filter((t) => t !== 'Diretor Regional')
+    : JOB_TITLE_OPTIONS;
 
   // Form Grupo (ex: GGL 04)
   const [newGroupName, setNewGroupName] = useState<string>('');
@@ -79,7 +96,15 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
   const [bulkStoresText, setBulkStoresText] = useState<string>('');
 
   useEffect(() => {
-    const unsubUsers = onSnapshot(collection(db, 'authorized_users'), (snap) => {
+    if (!profile) return;
+
+    const usersQuery = isMaster
+      ? collection(db, 'authorized_users')
+      : isRegionalDirector
+      ? query(collection(db, 'authorized_users'), where('groupId', '==', profile.groupId))
+      : query(collection(db, 'authorized_users'), where('storeCode', '==', profile.storeCode));
+
+    const unsubUsers = onSnapshot(usersQuery, (snap) => {
       const list: AuthorizedUser[] = [];
       snap.forEach((d) => {
         const data = d.data();
@@ -89,6 +114,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
           chapa: String(data.chapa || ''),
           name: String(data.name || ''),
           nickname: String(data.nickname || ''),
+          jobTitle: String(data.jobTitle || ''),
           role: data.role || 'user',
           groupId: grp,
           hasGroupAccess:
@@ -135,7 +161,17 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
       setStores(list);
     });
 
-    const unsubRequests = onSnapshot(collection(db, 'access_requests'), (snap) => {
+    const requestsQuery = isMaster
+      ? collection(db, 'access_requests')
+      : isRegionalDirector
+      ? query(collection(db, 'access_requests'), where('requestedGroupId', '==', profile.groupId))
+      : query(
+          collection(db, 'access_requests'),
+          where('requestedStoreCode', '==', profile.storeCode),
+          where('isRegionalOnly', '==', false)
+        );
+
+    const unsubRequests = onSnapshot(requestsQuery, (snap) => {
       const list: AccessRequest[] = [];
       snap.forEach((d) => {
         const data = d.data();
@@ -145,6 +181,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
           name: String(data.name || ''),
           chapa: String(data.chapa || ''),
           nickname: String(data.nickname || ''),
+          jobTitle: String(data.jobTitle || (data.isRegionalOnly ? 'Diretor Regional' : 'Assessor de Clientes')),
           requestedGroupId: String(data.requestedGroupId || ''),
           requestedStoreCode: String(data.requestedStoreCode || ''),
           requestedStoreName: String(data.requestedStoreName || ''),
@@ -168,7 +205,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
       unsubStores();
       unsubRequests();
     };
-  }, []);
+  }, [profile, isMaster, isRegionalDirector, isStoreManager]);
 
   const getQuickOpt = (req: AccessRequest) => {
     if (quickApproveOpts[req.email]) return quickApproveOpts[req.email];
@@ -182,26 +219,62 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
             req.requestedStore.toLowerCase().includes(s.name.toLowerCase()))
       );
 
-    const resolvedGroup =
-      req.requestedGroupId || matchedStore?.groupId || '';
+    const resolvedGroup = isStoreManager
+      ? profile?.groupId || ''
+      : isRegionalDirector
+      ? profile?.groupId || ''
+      : req.requestedGroupId || matchedStore?.groupId || '';
+
+    const resolvedJobTitle: JobTitle = JOB_TITLE_OPTIONS.includes(req.jobTitle as JobTitle)
+      ? (req.jobTitle as JobTitle)
+      : req.isRegionalOnly
+      ? 'Diretor Regional'
+      : 'Assessor de Clientes';
+
+    const safeJobTitle: JobTitle =
+      isStoreManager && resolvedJobTitle === 'Diretor Regional'
+        ? 'Assessor de Clientes'
+        : resolvedJobTitle;
+
+    const resolvedRole: UserRole =
+      !isStoreManager && safeJobTitle === 'Diretor Regional' ? 'admin' : 'user';
 
     return {
       groupId: resolvedGroup,
-      storeCode: req.isRegionalOnly ? '' : matchedStore?.code || req.requestedStoreCode || '',
-      hasGroupAccess: Boolean(req.isRegionalOnly || resolvedGroup),
-      role: 'user' as UserRole,
+      storeCode: isStoreManager
+        ? profile?.storeCode || ''
+        : safeJobTitle === 'Diretor Regional'
+        ? ''
+        : matchedStore?.code || req.requestedStoreCode || '',
+      hasGroupAccess: Boolean(
+        safeJobTitle === 'Diretor Regional' || safeJobTitle === 'Gerente'
+      ),
+      role: resolvedRole,
+      jobTitle: safeJobTitle,
     };
   };
 
   const handleQuickApprove = async (req: AccessRequest) => {
     const opt = getQuickOpt(req);
-    if (!opt.groupId && !opt.storeCode) {
-      setFeedback('Selecione pelo menos uma GGL (Grupo) ou Loja antes de aprovar.');
+    const effectiveGroup = isStoreManager
+      ? profile?.groupId || ''
+      : isRegionalDirector
+      ? profile?.groupId || ''
+      : opt.groupId;
+    const effectiveStoreCode = isStoreManager ? profile?.storeCode || '' : opt.storeCode;
+
+    if (!effectiveGroup && !effectiveStoreCode) {
+      setFeedback('Selecione pelo menos uma GGL ou Loja antes de aprovar.');
       return;
     }
 
-    const matchedStore = stores.find((s) => s.code === opt.storeCode);
-    const grpName = opt.groupId || matchedStore?.groupId || '';
+    const matchedStore = stores.find((s) => s.code === effectiveStoreCode);
+    const grpName = effectiveGroup || matchedStore?.groupId || '';
+    const effectiveRole: UserRole = isStoreManager
+      ? 'user'
+      : isRegionalDirector && opt.role === 'master'
+      ? 'admin'
+      : opt.role;
 
     setSaving(true);
     setFeedback(null);
@@ -211,20 +284,23 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
         chapa: req.chapa || '',
         name: req.name || req.email.split('@')[0],
         nickname: req.nickname || '',
-        role: opt.role,
-        groupId: opt.hasGroupAccess ? grpName : '',
+        jobTitle: opt.jobTitle,
+        role: effectiveRole,
+        groupId: grpName,
         hasGroupAccess: Boolean(opt.hasGroupAccess && grpName),
-        canPostToGroup: Boolean(opt.hasGroupAccess && opt.role !== 'user'),
-        storeCode: matchedStore ? matchedStore.code : opt.storeCode,
-        storeName: matchedStore ? matchedStore.name : req.requestedStoreName || '',
-        canPostToStore: Boolean(opt.storeCode && opt.role !== 'user'),
+        canPostToGroup: Boolean(opt.hasGroupAccess && effectiveRole !== 'user'),
+        storeCode: matchedStore ? matchedStore.code : effectiveStoreCode,
+        storeName: matchedStore ? matchedStore.name : req.requestedStoreName || profile?.storeName || '',
+        canPostToStore: Boolean(
+          effectiveStoreCode && (effectiveRole !== 'user' || opt.jobTitle === 'Gerente')
+        ),
         active: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
       await deleteDoc(doc(db, 'access_requests', req.email));
       setFeedback(
-        `Acesso de "${req.chapa ? `${req.chapa} ` : ''}${req.name || req.email}" aprovado em ${
+        `Acesso de "${req.chapa ? `${req.chapa} ` : ''}${req.name || req.email}" (${opt.jobTitle}) aprovado em ${
           grpName || 'Sem GGL'
         }${matchedStore ? ` • Loja ${matchedStore.code}` : ' (Diretor Regional)'}!`
       );
@@ -246,8 +322,22 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
     const cleanChapa = chapa.replace(/\D/g, '').slice(0, 6);
     if (!cleanEmail || !cleanEmail.includes('@')) return;
 
-    const matchedStore = stores.find((s) => s.code === selectedStoreCode);
-    const effectiveGroup = hasGroupAccess ? selectedGroupId.trim() : '';
+    const effectiveStoreCode = isStoreManager
+      ? profile?.storeCode || ''
+      : jobTitle === 'Diretor Regional'
+      ? ''
+      : selectedStoreCode.trim();
+    const matchedStore = stores.find((s) => s.code === effectiveStoreCode);
+    const effectiveGroup = isStoreManager
+      ? profile?.groupId || ''
+      : isRegionalDirector
+      ? profile?.groupId || ''
+      : selectedGroupId.trim() || matchedStore?.groupId || '';
+    const effectiveRole: UserRole = isStoreManager
+      ? 'user'
+      : isRegionalDirector && role === 'master'
+      ? 'admin'
+      : role;
 
     setSaving(true);
     setFeedback(null);
@@ -259,16 +349,20 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
         chapa: cleanChapa,
         name: name.trim() || existing?.name || '',
         nickname: nickname.trim(),
-        role,
+        jobTitle,
+        role: effectiveRole,
         groupId: effectiveGroup,
         hasGroupAccess: Boolean(hasGroupAccess && effectiveGroup),
         canPostToGroup:
-          hasGroupAccess && (role === 'master' || role === 'admin' ? true : canPostToGroup),
-        storeCode: matchedStore ? matchedStore.code : selectedStoreCode.trim(),
-        storeName: matchedStore ? matchedStore.name : '',
+          hasGroupAccess &&
+          (effectiveRole === 'master' || effectiveRole === 'admin' ? true : canPostToGroup),
+        storeCode: matchedStore ? matchedStore.code : effectiveStoreCode,
+        storeName: matchedStore ? matchedStore.name : isStoreManager ? profile?.storeName || '' : '',
         canPostToStore:
-          Boolean(selectedStoreCode) &&
-          (role === 'master' || role === 'admin' ? true : canPostToStore),
+          Boolean(effectiveStoreCode) &&
+          (effectiveRole === 'master' || effectiveRole === 'admin' || jobTitle === 'Gerente'
+            ? true
+            : canPostToStore),
         active: true,
         updatedAt: serverTimestamp(),
       };
@@ -283,6 +377,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
       setChapa('');
       setName('');
       setNickname('');
+      setJobTitle('Assessor de Clientes');
       setRole('user');
       setHasGroupAccess(false);
       setCanPostToGroup(false);
@@ -408,10 +503,10 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
 
   const toggleGroupAccess = async (u: AuthorizedUser) => {
     const nextAccess = !u.hasGroupAccess;
-    const defaultGrp = u.groupId || groups[0]?.name || 'GGL 04';
+    const defaultGrp = u.groupId || groups[0]?.name || profile?.groupId || 'GGL 04';
     await updateDoc(doc(db, 'authorized_users', u.email), {
       hasGroupAccess: nextAccess,
-      groupId: nextAccess ? defaultGrp : '',
+      groupId: u.groupId || defaultGrp,
       updatedAt: serverTimestamp(),
     });
   };
@@ -421,14 +516,24 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
     setChapa(u.chapa || '');
     setName(u.name || '');
     setNickname(u.nickname || '');
+    const resolvedTitle = JOB_TITLE_OPTIONS.includes(u.jobTitle as JobTitle)
+      ? (u.jobTitle as JobTitle)
+      : 'Assessor de Clientes';
+    setJobTitle(resolvedTitle);
     setRole(u.role);
     setHasGroupAccess(u.hasGroupAccess);
-    setSelectedGroupId(u.groupId || groups[0]?.name || 'GGL 04');
+    setSelectedGroupId(u.groupId || groups[0]?.name || profile?.groupId || 'GGL 04');
     setCanPostToGroup(u.canPostToGroup);
     setSelectedStoreCode(u.storeCode || '');
     setCanPostToStore(u.canPostToStore);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  const visibleStoresForForm = isMaster
+    ? stores
+    : isRegionalDirector
+    ? stores.filter((s) => s.groupId === profile?.groupId)
+    : stores.filter((s) => s.code === profile?.storeCode);
 
   return (
     <main className="max-w-5xl mx-auto px-2.5 py-3 space-y-3">
@@ -436,10 +541,20 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
         <div>
           <h1 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-1.5">
             <Shield className="w-4 h-4 text-[#003399]" aria-hidden="true" />
-            <span>Painel Gestor Master</span>
+            <span>
+              {isMaster
+                ? 'Painel Gestor Master'
+                : isRegionalDirector
+                ? `Painel Diretor Regional • ${profile?.groupId || 'GGL'}`
+                : `Painel Gerente • Loja ${profile?.storeCode || ''} ${profile?.storeName || ''}`.trim()}
+            </span>
           </h1>
           <p className="text-[11px] text-slate-500">
-            Controle de Colaboradores (Chapa), Grupos (GGL) e Unidades (Lojas).
+            {isMaster
+              ? 'Controle de GGLs, Unidades (Lojas) e Equipe (Chapa e Cargos).'
+              : isRegionalDirector
+              ? `Aprovação e gestão de membros da ${profile?.groupId || 'sua GGL'}.`
+              : `Aprovação e gestão de colaboradores da Loja ${profile?.storeCode || ''}.`}
           </p>
         </div>
 
@@ -453,44 +568,46 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
         </button>
       </div>
 
-      {/* 3 Sub-abas do Painel Master na ordem lógica: 1. Grupos → 2. Lojas → 3. Equipe */}
-      <div className="grid grid-cols-3 gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
-        <button
-          type="button"
-          onClick={() => setSection('groups')}
-          className={`py-1.5 px-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer ${
-            section === 'groups' ? 'bg-[#003399] text-white' : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>1. Grupos ({groups.length})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setSection('stores')}
-          className={`py-1.5 px-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer ${
-            section === 'stores' ? 'bg-[#003399] text-white' : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Store className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>2. Lojas ({stores.length})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setSection('users')}
-          className={`py-1.5 px-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer ${
-            section === 'users' ? 'bg-[#003399] text-white' : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <UserPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>3. Equipe ({users.length})</span>
-          {pendingRequests.length > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full bg-[#FFCC00] text-[#003399] text-[10px] font-black">
-              {pendingRequests.length}
-            </span>
-          )}
-        </button>
-      </div>
+      {/* 3 Sub-abas exclusivas do Gestor Master na ordem lógica: 1. GGLs → 2. Lojas → 3. Equipe */}
+      {isMaster && (
+        <div className="grid grid-cols-3 gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setSection('groups')}
+            className={`py-1.5 px-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer ${
+              section === 'groups' ? 'bg-[#003399] text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>1. GGLs ({groups.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('stores')}
+            className={`py-1.5 px-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer ${
+              section === 'stores' ? 'bg-[#003399] text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Store className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>2. Lojas ({stores.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('users')}
+            className={`py-1.5 px-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer ${
+              section === 'users' ? 'bg-[#003399] text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <UserPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>3. Equipe ({users.length})</span>
+            {pendingRequests.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-[#FFCC00] text-[#003399] text-[10px] font-black">
+                {pendingRequests.length}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
 
       {feedback && (
         <div className="px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs font-semibold text-[#003399]">
@@ -537,9 +654,9 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                               {req.name || req.email}
                               {req.nickname ? ` (${req.nickname})` : ''}
                             </span>
-                            {req.isRegionalOnly && (
+                            {req.jobTitle && (
                               <span className="px-1.5 py-0.5 rounded-sm bg-blue-100 text-[#003399] text-[10px] font-extrabold">
-                                Diretor Regional
+                                {req.jobTitle}
                               </span>
                             )}
                           </div>
@@ -547,7 +664,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                           <div className="flex flex-wrap items-center gap-1.5 mt-1">
                             {req.requestedGroupId ? (
                               <span className="px-1.5 py-0.5 rounded-sm bg-blue-50 text-[#003399] text-[10px] font-bold">
-                                GGL solicitada: {req.requestedGroupId}
+                                GGL: {req.requestedGroupId}
                               </span>
                             ) : (
                               <span className="px-1.5 py-0.5 rounded-sm bg-slate-100 text-slate-500 text-[10px] font-semibold">
@@ -571,10 +688,46 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 items-center">
-                        {/* Seletor de Grupo (GGL) */}
+                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5 items-center">
+                        {/* Cargo */}
+                        <select
+                          aria-label={`Cargo para ${req.email}`}
+                          value={opt.jobTitle}
+                          onChange={(e) => {
+                            const nextTitle = e.target.value as JobTitle;
+                            const nextRole: UserRole =
+                              !isStoreManager && nextTitle === 'Diretor Regional'
+                                ? 'admin'
+                                : opt.role === 'master'
+                                ? 'master'
+                                : 'user';
+                            setQuickApproveOpts((prev) => ({
+                              ...prev,
+                              [req.email]: {
+                                ...opt,
+                                jobTitle: nextTitle,
+                                role: nextRole,
+                                storeCode: nextTitle === 'Diretor Regional' ? '' : opt.storeCode,
+                                hasGroupAccess:
+                                  nextTitle === 'Diretor Regional' || nextTitle === 'Gerente'
+                                    ? true
+                                    : opt.hasGroupAccess,
+                              },
+                            }));
+                          }}
+                          className="px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] font-bold bg-white text-slate-800"
+                        >
+                          {allowedJobTitles.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+
+                        {/* Seletor de GGL */}
                         <select
                           aria-label={`GGL para ${req.email}`}
+                          disabled={!isMaster}
                           value={opt.groupId}
                           onChange={(e) => {
                             const nextGrp = e.target.value;
@@ -584,11 +737,10 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                                 ...opt,
                                 groupId: nextGrp,
                                 storeCode: '',
-                                hasGroupAccess: Boolean(nextGrp),
                               },
                             }));
                           }}
-                          className="px-2 py-1.5 rounded-lg border border-blue-300 text-[11px] font-bold bg-white text-[#003399]"
+                          className="px-2 py-1.5 rounded-lg border border-blue-300 text-[11px] font-bold bg-white text-[#003399] disabled:bg-slate-100"
                         >
                           <option value="">Selecione GGL...</option>
                           {groups.map((g) => (
@@ -601,6 +753,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                         {/* Seletor de Loja filtrado pela GGL */}
                         <select
                           aria-label={`Loja para ${req.email}`}
+                          disabled={isStoreManager || opt.jobTitle === 'Diretor Regional'}
                           value={opt.storeCode}
                           onChange={(e) =>
                             setQuickApproveOpts((prev) => ({
@@ -608,7 +761,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                               [req.email]: { ...opt, storeCode: e.target.value },
                             }))
                           }
-                          className="px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white"
+                          className="px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white disabled:bg-slate-100"
                         >
                           <option value="">Sem Loja (Diretor Regional)</option>
                           {filteredStores.map((s) => (
@@ -621,6 +774,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                         {/* Seletor de Perfil */}
                         <select
                           aria-label={`Perfil para ${req.email}`}
+                          disabled={isStoreManager}
                           value={opt.role}
                           onChange={(e) =>
                             setQuickApproveOpts((prev) => ({
@@ -628,11 +782,11 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                               [req.email]: { ...opt, role: e.target.value as UserRole },
                             }))
                           }
-                          className="px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white"
+                          className="px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white disabled:bg-slate-100"
                         >
                           <option value="user">Colaborador</option>
-                          <option value="admin">Admin</option>
-                          <option value="master">Master</option>
+                          {!isStoreManager && <option value="admin">Admin</option>}
+                          {isMaster && <option value="master">Master</option>}
                         </select>
 
                         <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#003399] cursor-pointer px-1">
@@ -647,7 +801,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                             }
                             className="accent-[#003399]"
                           />
-                          <span>Aba Grupo</span>
+                          <span>Aba GGL</span>
                         </label>
 
                         <button
@@ -737,7 +891,36 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-1">
+              {/* Cargo */}
+              <div>
+                <label htmlFor="wl-job" className="block text-[11px] font-bold text-slate-700 mb-0.5">
+                  Cargo
+                </label>
+                <select
+                  id="wl-job"
+                  value={jobTitle}
+                  onChange={(e) => {
+                    const next = e.target.value as JobTitle;
+                    setJobTitle(next);
+                    if (next === 'Diretor Regional' && !isStoreManager) {
+                      setRole('admin');
+                      setSelectedStoreCode('');
+                      setHasGroupAccess(true);
+                    } else if (next === 'Gerente') {
+                      setCanPostToStore(true);
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold"
+                >
+                  {allowedJobTitles.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Perfil */}
               <div>
                 <label htmlFor="wl-role" className="block text-[11px] font-bold text-slate-700 mb-0.5">
@@ -745,35 +928,37 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                 </label>
                 <select
                   id="wl-role"
+                  disabled={isStoreManager}
                   value={role}
                   onChange={(e) => setRole(e.target.value as UserRole)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white disabled:bg-slate-100"
                 >
                   <option value="user">Colaborador (user)</option>
-                  <option value="admin">Administrador (admin)</option>
-                  <option value="master">Gestor Master (master)</option>
+                  {!isStoreManager && <option value="admin">Administrador (admin)</option>}
+                  {isMaster && <option value="master">Gestor Master (master)</option>}
                 </select>
               </div>
 
               {/* Unidade / Loja */}
               <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                 <label htmlFor="wl-store" className="block text-[11px] font-bold text-slate-800">
-                  Aba LOJA (Unidade de Negócio)
+                  Aba LOJA (Unidade)
                 </label>
                 <select
                   id="wl-store"
-                  value={selectedStoreCode}
+                  disabled={isStoreManager || jobTitle === 'Diretor Regional'}
+                  value={isStoreManager ? profile?.storeCode || '' : selectedStoreCode}
                   onChange={(e) => setSelectedStoreCode(e.target.value)}
-                  className="w-full px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white"
+                  className="w-full px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white disabled:bg-slate-100"
                 >
-                  <option value="">Sem vínculo de Loja</option>
-                  {stores.map((s) => (
+                  {!isStoreManager && <option value="">Sem loja fixa (Diretor Regional)</option>}
+                  {visibleStoresForForm.map((s) => (
                     <option key={s.code} value={s.code}>
                       {s.code} {s.name} {s.groupId ? `(${s.groupId})` : ''}
                     </option>
                   ))}
                 </select>
-                {role === 'user' && selectedStoreCode && (
+                {role === 'user' && (selectedStoreCode || isStoreManager) && (
                   <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
@@ -786,7 +971,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                 )}
               </div>
 
-              {/* Grupo Regional (GGL) */}
+              {/* GGL */}
               <div className="p-2 rounded-xl bg-blue-50/60 border border-blue-200 space-y-1.5">
                 <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#003399] cursor-pointer">
                   <input
@@ -795,36 +980,33 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                     onChange={(e) => setHasGroupAccess(e.target.checked)}
                     className="accent-[#003399]"
                   />
-                  <span>Liberar Aba GRUPO (GGL)</span>
+                  <span>Liberar Aba GGL</span>
                 </label>
 
-                {hasGroupAccess && (
-                  <>
-                    <select
-                      aria-label="Selecionar Grupo"
-                      value={selectedGroupId}
-                      onChange={(e) => setSelectedGroupId(e.target.value)}
-                      className="w-full px-2 py-1 rounded-lg border border-blue-300 text-xs bg-white"
-                    >
-                      {groups.length === 0 && <option value="GGL 04">GGL 04</option>}
-                      {groups.map((g) => (
-                        <option key={g.id} value={g.name}>
-                          {g.name}
-                        </option>
-                      ))}
-                    </select>
-                    {role === 'user' && (
-                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={canPostToGroup}
-                          onChange={(e) => setCanPostToGroup(e.target.checked)}
-                          className="accent-[#003399]"
-                        />
-                        <span>Pode criar tarefas no Grupo</span>
-                      </label>
-                    )}
-                  </>
+                <select
+                  aria-label="Selecionar GGL"
+                  disabled={!isMaster}
+                  value={isMaster ? selectedGroupId : profile?.groupId || ''}
+                  onChange={(e) => setSelectedGroupId(e.target.value)}
+                  className="w-full px-2 py-1 rounded-lg border border-blue-300 text-xs bg-white disabled:bg-slate-100"
+                >
+                  {groups.length === 0 && <option value="GGL 04">GGL 04</option>}
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.name}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+                {hasGroupAccess && role === 'user' && !isStoreManager && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={canPostToGroup}
+                      onChange={(e) => setCanPostToGroup(e.target.checked)}
+                      className="accent-[#003399]"
+                    />
+                    <span>Pode criar tarefas na GGL</span>
+                  </label>
                 )}
               </div>
             </div>
@@ -862,6 +1044,11 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                         {u.name || u.email}
                         {u.nickname ? ` (${u.nickname})` : ''}
                       </span>
+                      {u.jobTitle && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-sm bg-amber-100 text-amber-900">
+                          {u.jobTitle}
+                        </span>
+                      )}
                       <span
                         className={`text-[10px] font-extrabold uppercase px-1.5 py-0.2 rounded-full ${
                           u.active ? 'bg-green-100 text-[#16A34A]' : 'bg-red-100 text-[#B91C1C]'
@@ -876,7 +1063,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                     <div className="flex flex-wrap items-center gap-1.5 mt-1">
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
                         <Store className="w-3 h-3" aria-hidden="true" />
-                        {u.storeCode ? `${u.storeCode} ${u.storeName}` : 'Sem Loja'}
+                        {u.storeCode ? `${u.storeCode} ${u.storeName}` : 'Diretor Regional (Todas as lojas da GGL)'}
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
@@ -886,7 +1073,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                         }`}
                       >
                         <Building2 className="w-3 h-3" aria-hidden="true" />
-                        {u.hasGroupAccess && u.groupId ? `Grupo: ${u.groupId}` : 'Sem acesso ao Grupo'}
+                        {u.hasGroupAccess && u.groupId ? `GGL: ${u.groupId}` : u.groupId ? `${u.groupId} (Aba GGL oculta)` : 'Sem GGL'}
                       </span>
                     </div>
                   </div>
@@ -904,7 +1091,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                       onClick={() => toggleGroupAccess(u)}
                       className="px-2 py-1 rounded-lg border border-blue-200 text-[11px] font-bold text-[#003399] hover:bg-blue-50 cursor-pointer"
                     >
-                      {u.hasGroupAccess ? 'Revogar Grupo' : 'Liberar Grupo'}
+                      {u.hasGroupAccess ? 'Revogar GGL' : 'Liberar GGL'}
                     </button>
                     <button
                       type="button"

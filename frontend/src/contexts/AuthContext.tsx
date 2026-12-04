@@ -51,6 +51,7 @@ interface AuthContextValue {
     chapa: string;
     name: string;
     nickname: string;
+    jobTitle: string;
     requestedGroupId: string;
     requestedStoreCode: string;
     requestedStoreName: string;
@@ -119,6 +120,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   name: String(d.name || user.displayName || ''),
                   chapa: String(d.chapa || ''),
                   nickname: String(d.nickname || ''),
+                  jobTitle: String(d.jobTitle || (d.isRegionalOnly ? 'Diretor Regional' : 'Assessor de Clientes')),
                   requestedGroupId: String(d.requestedGroupId || ''),
                   requestedStoreCode: String(d.requestedStoreCode || ''),
                   requestedStoreName: String(d.requestedStoreName || ''),
@@ -184,6 +186,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             chapa: String(authData.chapa || ''),
             name: resolvedName,
             nickname: String(authData.nickname || ''),
+            jobTitle: String(authData.jobTitle || ''),
             email: emailLower,
             photoURL: user.photoURL || null,
             role: authData.role,
@@ -205,6 +208,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 chapa: syncedProfile.chapa,
                 name: syncedProfile.name,
                 nickname: syncedProfile.nickname,
+                jobTitle: syncedProfile.jobTitle,
                 email: syncedProfile.email,
                 photoURL: syncedProfile.photoURL,
                 role: syncedProfile.role,
@@ -282,6 +286,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     chapa: string;
     name: string;
     nickname: string;
+    jobTitle: string;
     requestedGroupId: string;
     requestedStoreCode: string;
     requestedStoreName: string;
@@ -299,6 +304,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       chapa: details.chapa.replace(/\D/g, '').slice(0, 6),
       name: details.name.trim(),
       nickname: details.nickname.trim(),
+      jobTitle: details.jobTitle.trim(),
       requestedGroupId: details.requestedGroupId.trim(),
       requestedStoreCode: details.isRegionalOnly ? '' : details.requestedStoreCode.trim(),
       requestedStoreName: details.isRegionalOnly ? '' : details.requestedStoreName.trim(),

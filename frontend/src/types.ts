@@ -3,6 +3,21 @@ export type TaskPriority = 'alta' | 'media' | 'baixa';
 export type TaskStatus = 'pending' | 'done' | 'rescheduled';
 export type TaskTab = 'group' | 'store' | 'individual';
 
+export type JobTitle =
+  | 'Assessor de Clientes'
+  | 'Líder'
+  | 'Supervisor'
+  | 'Gerente'
+  | 'Diretor Regional';
+
+export const JOB_TITLE_OPTIONS: JobTitle[] = [
+  'Assessor de Clientes',
+  'Líder',
+  'Supervisor',
+  'Gerente',
+  'Diretor Regional',
+];
+
 export interface CorporateGroup {
   id: string;
   name: string;        // ex: "GGL 04"
@@ -25,6 +40,7 @@ export interface AccessRequest {
   name: string;
   chapa: string;
   nickname: string;
+  jobTitle?: JobTitle | string;
   requestedGroupId: string;
   requestedStoreCode: string;
   requestedStoreName: string;
@@ -42,9 +58,10 @@ export interface AuthorizedUser {
   chapa?: string;          // código de 6 dígitos ex: "132702"
   name?: string;           // Nome completo ex: "Marcos Rogério Tofani"
   nickname?: string;       // Apelido opcional ex: "Tofani"
+  jobTitle?: JobTitle | string; // Cargo corporativo
   role: UserRole;
   groupId: string;         // ex: "GGL 04"
-  hasGroupAccess: boolean; // Somente selecionados pelo Gestor Master acessam o Grupo
+  hasGroupAccess: boolean; // Somente selecionados pelo Gestor Master acessam o GGL
   canPostToGroup: boolean;
   storeCode: string;       // ex: "730"
   storeName: string;       // ex: "São José dos Pinhais"
@@ -59,6 +76,7 @@ export interface UserProfile {
   chapa: string;
   name: string;
   nickname: string;
+  jobTitle: string;
   email: string;
   photoURL: string | null;
   role: UserRole;
