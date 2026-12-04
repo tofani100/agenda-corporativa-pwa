@@ -72,6 +72,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const { profile } = useAuth();
   const {
     isAdminMode,
+    canEditCiGlobal,
     canEditGroupGlobal,
     canEditStoreGlobal,
     canDemandForceReadAndInsistentReminders,
@@ -197,7 +198,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       const scopeLabel =
         task.source === 'store'
           ? `Loja ${profile.storeCode}`
-          : profile.groupId || 'Grupo';
+          : task.source === 'ci'
+          ? `CI • ${profile.groupId || 'GGL'}`
+          : profile.groupId || 'GGL';
       await dispatchInsistentPushNotification({
         tokens,
         title: `⚠️ Lembrete Urgente • ${scopeLabel}`,
@@ -221,9 +224,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     task && !isDone && task.effectiveDueDate.getTime() < Date.now()
   );
   const needsForceRead = Boolean(task?.forceRead && !task?.readAt);
-  const isSharedTask = task?.source === 'group' || task?.source === 'store';
+  const isSharedTask = task?.source === 'ci' || task?.source === 'group' || task?.source === 'store';
   const isGroupGlobalContext = Boolean(
-    (task?.source === 'group' && canEditGroupGlobal) ||
+    (task?.source === 'ci' && canEditCiGlobal) ||
+      (task?.source === 'group' && canEditGroupGlobal) ||
       (task?.source === 'store' && canEditStoreGlobal)
   );
 
@@ -245,7 +249,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-white/15 whitespace-nowrap">
-                  {task.source === 'group'
+                  {task.source === 'ci'
+                    ? `CI • ${task.groupId || 'GGL'}`.trim()
+                    : task.source === 'group'
                     ? `${task.groupId || 'GGL'}`.trim()
                     : task.source === 'store'
                     ? `Loja ${task.storeCode || ''}`.trim()

@@ -9,10 +9,13 @@ interface AdminModeContextValue {
   isStoreManager: boolean;
   canManageApprovals: boolean;
   canSwitchStore: boolean;
+  hasCiAccess: boolean;
   hasGroupAccess: boolean;
   hasStoreAccess: boolean;
+  canCreateCiTask: boolean;
   canCreateGroupTask: boolean;
   canCreateStoreTask: boolean;
+  canEditCiGlobal: boolean;
   canEditGroupGlobal: boolean;
   canEditStoreGlobal: boolean;
   canDemandForceReadAndInsistentReminders: boolean;
@@ -45,6 +48,7 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const canManageApprovals = isMaster || isRegionalDirector || isStoreManager;
   const canSwitchStore = isMaster || isRegionalDirector;
 
+  const hasCiAccess = Boolean(profile?.groupId);
   const hasGroupAccess = Boolean(profile?.hasGroupAccess && profile?.groupId);
   const hasStoreAccess = Boolean(profile?.storeCode) || canSwitchStore;
 
@@ -61,6 +65,13 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   }, [isAdminMode]);
 
+  const canCreateCiTask = Boolean(
+    hasCiAccess &&
+      (isMaster ||
+        (canUseAdminMode && isAdminMode) ||
+        profile?.canPostToGroup === true)
+  );
+
   const canCreateGroupTask = Boolean(
     hasGroupAccess &&
       (isMaster ||
@@ -76,6 +87,7 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         profile?.canPostToStore === true)
   );
 
+  const canEditCiGlobal = Boolean(hasCiAccess && canUseAdminMode && isAdminMode);
   const canEditGroupGlobal = Boolean(hasGroupAccess && canUseAdminMode && isAdminMode);
   const canEditStoreGlobal = Boolean(hasStoreAccess && canUseAdminMode && isAdminMode);
 
@@ -93,10 +105,13 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         isStoreManager,
         canManageApprovals,
         canSwitchStore,
+        hasCiAccess,
         hasGroupAccess,
         hasStoreAccess,
+        canCreateCiTask,
         canCreateGroupTask,
         canCreateStoreTask,
+        canEditCiGlobal,
         canEditGroupGlobal,
         canEditStoreGlobal,
         canDemandForceReadAndInsistentReminders,

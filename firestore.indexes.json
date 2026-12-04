@@ -1,6 +1,20 @@
 {
   "indexes": [
     {
+      "collectionGroup": "ci_tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "groupId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "dueDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "group_tasks",
       "queryScope": "COLLECTION",
       "fields": [

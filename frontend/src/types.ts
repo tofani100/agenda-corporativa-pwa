@@ -1,7 +1,7 @@
 export type UserRole = 'master' | 'admin' | 'user';
 export type TaskPriority = 'alta' | 'media' | 'baixa';
 export type TaskStatus = 'pending' | 'done' | 'rescheduled';
-export type TaskTab = 'group' | 'store' | 'individual';
+export type TaskTab = 'ci' | 'group' | 'store' | 'individual';
 
 export type JobTitle =
   | 'Assessor de Clientes'
@@ -117,12 +117,13 @@ export interface SharedTask {
   updatedAt?: Date | null;
 }
 
+export type CiTask = SharedTask;
 export type GroupTask = SharedTask;
 export type StoreTask = SharedTask;
 
 export interface TaskOverride {
   taskId: string;
-  scope?: 'group' | 'store';
+  scope?: 'ci' | 'group' | 'store';
   uid?: string;
   userChapa?: string;
   userEmail?: string;
@@ -185,7 +186,7 @@ export interface AiParsedTask {
 }
 
 export interface AiSmartFilter {
-  targetTab: 'group' | 'store' | 'individual' | 'all';
+  targetTab: TaskTab | 'all';
   priority: TaskPriority | 'all';
   status: TaskStatus | 'all';
   dateScope: 'today' | 'tomorrow' | 'overdue' | 'all';

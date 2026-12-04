@@ -78,6 +78,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const { profile } = useAuth();
   const {
     isAdminMode,
+    canCreateCiTask,
     canCreateGroupTask,
     canCreateStoreTask,
     canDemandForceReadAndInsistentReminders,
@@ -103,7 +104,9 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
 
     if (open && initialDraft) {
       let allowedTab: TaskTab = initialDraft.targetTab;
-      if (allowedTab === 'group' && !canCreateGroupTask) {
+      if (allowedTab === 'ci' && !canCreateCiTask) {
+        allowedTab = canCreateGroupTask ? 'group' : canCreateStoreTask ? 'store' : 'individual';
+      } else if (allowedTab === 'group' && !canCreateGroupTask) {
         allowedTab = canCreateStoreTask ? 'store' : 'individual';
       } else if (allowedTab === 'store' && !canCreateStoreTask) {
         allowedTab = 'individual';
@@ -132,7 +135,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
     } else if (!open && dialog.open) {
       dialog.close();
     }
-  }, [open, initialDraft, canCreateGroupTask, canCreateStoreTask, canDemandForceReadAndInsistentReminders]);
+  }, [open, initialDraft, canCreateCiTask, canCreateGroupTask, canCreateStoreTask, canDemandForceReadAndInsistentReminders]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -200,12 +203,12 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           : parsedDue.toISOString(),
         priority,
         forceRead:
-          (targetTab === 'group' || targetTab === 'store') &&
+          (targetTab === 'ci' || targetTab === 'group' || targetTab === 'store') &&
           canDemandForceReadAndInsistentReminders
             ? forceRead
             : false,
         reminderOffsetsMin:
-          (targetTab === 'group' || targetTab === 'store') &&
+          (targetTab === 'ci' || targetTab === 'group' || targetTab === 'store') &&
           canDemandForceReadAndInsistentReminders
             ? reminderOffsets
             : [],
@@ -294,16 +297,36 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         onSubmit={handleSubmit}
         className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-2.5"
       >
-        {/* Destino: Grupo vs Loja vs Individual */}
+        {/* Destino: CI's vs GGL vs LOJA vs Eu */}
         {!isEditing && (
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F4F6F9]">
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#F4F6F9]">
+            <button
+              type="button"
+              disabled={!canCreateCiTask}
+              onClick={() => canCreateCiTask && setTargetTab('ci')}
+              title={
+                !canCreateCiTask
+                  ? 'Requer Modo Admin ou permissão de postagem para publicar CI'
+                  : undefined
+              }
+              className={`py-1.5 px-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer disabled:opacity-40 truncate ${
+                targetTab === 'ci'
+                  ? isAdminMode
+                    ? 'bg-[#B91C1C] text-white shadow-2xs'
+                    : 'bg-[#003399] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              CI's
+            </button>
+
             <button
               type="button"
               disabled={!canCreateGroupTask}
               onClick={() => canCreateGroupTask && setTargetTab('group')}
               title={
                 !canCreateGroupTask
-                  ? 'Requer acesso ao Grupo + Modo Admin ou permissão de postagem'
+                  ? 'Requer acesso à GGL + Modo Admin ou permissão de postagem'
                   : undefined
               }
               className={`py-1.5 px-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer disabled:opacity-40 truncate ${
@@ -314,7 +337,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              GGL {profile?.groupId ? `(${profile.groupId})` : ''}
+              GGL
             </button>
 
             <button
@@ -334,7 +357,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              LOJA {activeStoreCode || profile?.storeCode ? `(${activeStoreCode || profile?.storeCode})` : ''}
+              LOJA
             </button>
 
             <button
@@ -442,7 +465,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         </div>
 
         {/* Garantias de Execução p/ Gestores */}
-        {(targetTab === 'group' || targetTab === 'store') &&
+        {(targetTab === 'ci' || targetTab === 'group' || targetTab === 'store') &&
           canDemandForceReadAndInsistentReminders && (
           <div className="p-2.5 rounded-xl bg-amber-50/80 border border-[#FFCC00] space-y-2">
             <label

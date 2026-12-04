@@ -73,7 +73,7 @@ rules_version = '2';
 //
 // 5. Subcollection: /users/{uid}/task_overrides/{taskId}
 //    (Also queried via collectionGroup 'task_overrides' by Admin/Master)
-//    Document ID: {taskId} (groupTaskId or storeTaskId)
+//    Document ID: {taskId} (groupTaskId, storeTaskId, or ciTaskId)
 //    Fields:
 //      - status: string (optional, 'pending' | 'done' | 'rescheduled')
 //      - customDueDate: timestamp | null (optional)
@@ -84,7 +84,7 @@ rules_version = '2';
 //      - taskId / groupTaskId: string (optional, must match path {taskId})
 //      - groupId: string | null (optional, <= 100 chars, must match user's groupId if non-empty)
 //      - storeCode: string | null (optional, <= 20 chars, must match user's storeCode if non-empty)
-//      - scope: string | null (optional, 'group' | 'store')
+//      - scope: string | null (optional, 'group' | 'store' | 'ci')
 //      - uid / userId: string (optional, must match path {uid})
 //      - userEmail: string (optional, must match user's lowercase email)
 //      - userName: string (optional, <= 150 chars)
@@ -166,6 +166,24 @@ rules_version = '2';
 //      - requestedAt: timestamp | null (optional)
 //      - updatedAt: timestamp | null (optional)
 //
+// 10. Collection: /ci_tasks/{taskId}
+//     Document ID: auto-generated or UUID taskId (Comunicados Internos — same schema as /group_tasks)
+//     Fields:
+//       - groupId: string (required, 1..100 chars, immutable, must match user's group unless Master)
+//       - title: string (required, 1..300 chars)
+//       - description: string | null (optional, <= 5000 chars)
+//       - icon: string | null (optional, <= 64 chars)
+//       - dueDate: timestamp (required)
+//       - priority: string (required, 'alta' | 'media' | 'baixa')
+//       - forceRead: bool (optional; only Admin/Master may set true)
+//       - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
+//       - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
+//       - createdBy: string (required, must match request.auth.uid on create, immutable)
+//       - createdByName / authorName / userName: string (optional, <= 150 chars)
+//       - createdByEmail / userEmail: string (optional, <= 254 chars)
+//       - createdAt: timestamp (optional on legacy, immutable once set)
+//       - updatedAt: timestamp | null (optional)
+//
 // NOTE: Raw file storage in Firestore is strictly prohibited per PRD Section 5.
 // ===============================================================
 
@@ -229,6 +247,16 @@ service cloud.firestore {
         && authDoc != null
         && authDoc.data.get('active', false) == true
         && authDoc.data.get('hasGroupAccess', true) == true
+        && authDoc.data.get('groupId', '') != ''
+        && authDoc.data.get('groupId', '') == groupId;
+    }
+
+    // All active collaborators in a GGL can read Comunicados Internos (CI), even if hasGroupAccess is false
+    function isAuthorizedInGroupForCi(groupId) {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
         && authDoc.data.get('groupId', '') != ''
         && authDoc.data.get('groupId', '') == groupId;
     }
@@ -562,7 +590,7 @@ service cloud.firestore {
         && isOptionalString(data, 'userChapa', 20)
         && isOptionalString(data, 'groupId', 100)
         && isOptionalString(data, 'storeCode', 20)
-        && (!('scope' in data) || data.scope == null || data.scope in ['group', 'store']);
+        && (!('scope' in data) || data.scope == null || data.scope in ['group', 'store', 'ci']);
     }
 
     function canWriteTaskOverride(uid, data) {
@@ -867,6 +895,29 @@ service cloud.firestore {
         && isImmutableField('createdBy')
         && isImmutableField('createdAt');
       allow delete: if isAdminInGroup(resource.data.groupId);
+    }
+
+    // Comunicados Internos / CI (mesmo schema de /group_tasks; leitura aberta a todos os colaboradores ativos do GGL, mesmo com hasGroupAccess == false)
+    match /ci_tasks/{taskId} {
+      allow read: if isMaster()
+        || isAuthorizedInGroupForCi(resource.data.get('groupId', ''));
+      allow create: if isValidGroupTask(request.resource.data)
+        && (
+          (
+            isMaster()
+            && request.resource.data.createdBy == request.auth.uid
+            && (!('createdByEmail' in request.resource.data) || request.resource.data.createdByEmail == null || request.resource.data.createdByEmail.lower() == authEmail())
+            && (!('userEmail' in request.resource.data) || request.resource.data.userEmail == null || request.resource.data.userEmail.lower() == authEmail())
+          )
+          || canCreateGroupTask(request.resource.data)
+        );
+      allow update: if (isMaster() || isAdminInGroup(resource.data.groupId))
+        && request.resource.data.groupId == resource.data.groupId
+        && isValidGroupTask(request.resource.data)
+        && isImmutableField('createdBy')
+        && isImmutableField('createdAt');
+      allow delete: if isMaster()
+        || isAdminInGroup(resource.data.groupId);
     }
 
     // Tarefas de Loja / Unidade de Negócio (isoladas por storeCode; Master e Diretor Regional do GGL também visualizam e gerenciam)

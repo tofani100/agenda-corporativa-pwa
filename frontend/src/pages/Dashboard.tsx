@@ -14,6 +14,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import {
+  Megaphone,
   Users,
   Store,
   User,
@@ -29,6 +30,7 @@ import {
   AiParsedTask,
   AiSmartFilter,
   AttachmentMeta,
+  CiTask,
   DisplayTask,
   GroupTask,
   IndividualTask,
@@ -90,10 +92,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
     isAdminMode,
     isMaster,
     canSwitchStore,
+    hasCiAccess,
     hasGroupAccess,
     hasStoreAccess,
+    canCreateCiTask,
     canCreateGroupTask,
     canCreateStoreTask,
+    canEditCiGlobal,
     canEditGroupGlobal,
     canEditStoreGlobal,
   } = useAdminMode();
@@ -156,19 +161,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const [activeTab, setActiveTab] = useState<TaskTab>(() => {
     if (hasGroupAccess) return 'group';
+    if (hasCiAccess) return 'ci';
     if (hasStoreAccess) return 'store';
     return 'individual';
   });
 
   // Garante que a aba ativa respeite o acesso liberado pelo Gestor Master
   useEffect(() => {
-    if (activeTab === 'group' && !hasGroupAccess) {
-      setActiveTab(hasStoreAccess ? 'store' : 'individual');
+    if (activeTab === 'ci' && !hasCiAccess) {
+      setActiveTab(hasGroupAccess ? 'group' : hasStoreAccess ? 'store' : 'individual');
+    } else if (activeTab === 'group' && !hasGroupAccess) {
+      setActiveTab(hasCiAccess ? 'ci' : hasStoreAccess ? 'store' : 'individual');
     } else if (activeTab === 'store' && !hasStoreAccess) {
-      setActiveTab(hasGroupAccess ? 'group' : 'individual');
+      setActiveTab(hasGroupAccess ? 'group' : hasCiAccess ? 'ci' : 'individual');
     }
-  }, [activeTab, hasGroupAccess, hasStoreAccess]);
+  }, [activeTab, hasCiAccess, hasGroupAccess, hasStoreAccess]);
 
+  const [ciTasks, setCiTasks] = useState<CiTask[]>([]);
   const [groupTasks, setGroupTasks] = useState<GroupTask[]>([]);
   const [storeTasks, setStoreTasks] = useState<StoreTask[]>([]);
   const [overridesMap, setOverridesMap] = useState<Record<string, TaskOverride>>({});
@@ -185,6 +194,46 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const [activeSmartFilter, setActiveSmartFilter] = useState<AiSmartFilter | null>(null);
   const [aiDirectOpenState, setAiDirectOpen] = useState<boolean>(false);
+
+  // 0. Escuta Comunicados Internos (CI's) da GGL (mesma estrutura de GGL)
+  useEffect(() => {
+    if (!hasCiAccess || !profile?.groupId) {
+      setCiTasks([]);
+      return;
+    }
+    const q = query(
+      collection(db, 'ci_tasks'),
+      where('groupId', '==', profile.groupId),
+      orderBy('dueDate', 'asc')
+    );
+
+    const unsub = onSnapshot(q, (snap) => {
+      const items: CiTask[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        items.push({
+          id: docSnap.id,
+          groupId: d.groupId,
+          title: d.title || '',
+          description: d.description || '',
+          icon: d.icon || 'Megaphone',
+          dueDate: d.dueDate?.toDate ? d.dueDate.toDate() : new Date(),
+          priority: d.priority || 'media',
+          forceRead: Boolean(d.forceRead),
+          reminders: Array.isArray(d.reminders)
+            ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
+            : [],
+          attachments: Array.isArray(d.attachments) ? d.attachments : [],
+          createdBy: d.createdBy || '',
+          createdByName: d.createdByName || '',
+          createdAt: d.createdAt?.toDate ? d.createdAt.toDate() : new Date(),
+        });
+      });
+      setCiTasks(items);
+    });
+
+    return () => unsub();
+  }, [hasCiAccess, profile?.groupId]);
 
   // 1. Escuta tarefas do GRUPO (ex: GGL 04) — somente para colaboradores selecionados pelo Gestor Master
   useEffect(() => {
@@ -398,17 +447,48 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }));
   }, [individualTasks]);
 
-  // Banner Amarelo Fixo p/ tarefas forceRead pendentes (Grupo + Loja)
+  const mergedCiTasks: DisplayTask[] = useMemo(() => {
+    return ciTasks.map((ct) => {
+      const ov = overridesMap[ct.id];
+      const effectiveDue = !isAdminMode && ov?.customDueDate ? ov.customDueDate : ct.dueDate;
+      return {
+        id: ct.id,
+        source: 'ci',
+        groupId: ct.groupId,
+        title: ct.title,
+        description: ct.description,
+        icon: ct.icon,
+        baseDueDate: ct.dueDate,
+        effectiveDueDate: effectiveDue,
+        priority: ct.priority,
+        status: ov?.status || 'pending',
+        forceRead: ct.forceRead,
+        readAt: ov?.readAt || null,
+        completedAt: ov?.completedAt || null,
+        reminders: ct.reminders,
+        attachments: ct.attachments,
+        createdBy: ct.createdBy,
+        createdByName: ct.createdByName,
+        isOverridden: Boolean(ov?.customDueDate),
+      };
+    });
+  }, [ciTasks, overridesMap, isAdminMode]);
+
+  // Banner Amarelo Fixo p/ tarefas forceRead pendentes (CI's + GGL + Loja)
   const pendingForceReadTasks = useMemo(
     () =>
-      [...mergedGroupTasks, ...mergedStoreTasks].filter((t) => t.forceRead && !t.readAt),
-    [mergedGroupTasks, mergedStoreTasks]
+      [...mergedCiTasks, ...mergedGroupTasks, ...mergedStoreTasks].filter(
+        (t) => t.forceRead && !t.readAt
+      ),
+    [mergedCiTasks, mergedGroupTasks, mergedStoreTasks]
   );
 
   const visibleTasks = useMemo(() => {
     const basePool =
       activeSmartFilter && activeSmartFilter.targetTab === 'all'
-        ? [...mergedGroupTasks, ...mergedStoreTasks, ...mergedIndividualTasks]
+        ? [...mergedCiTasks, ...mergedGroupTasks, ...mergedStoreTasks, ...mergedIndividualTasks]
+        : activeTab === 'ci'
+        ? mergedCiTasks
         : activeTab === 'group'
         ? mergedGroupTasks
         : activeTab === 'store'
@@ -472,6 +552,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       return a.effectiveDueDate.getTime() - b.effectiveDueDate.getTime();
     });
   }, [
+    mergedCiTasks,
     mergedGroupTasks,
     mergedStoreTasks,
     mergedIndividualTasks,
@@ -479,6 +560,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
     selectedDate,
     activeSmartFilter,
   ]);
+
+  const ciDayPendingCount = useMemo(
+    () =>
+      mergedCiTasks.filter(
+        (t) => isTaskVisibleOnDate(t, selectedDate) && t.status !== 'done'
+      ).length,
+    [mergedCiTasks, selectedDate]
+  );
 
   const groupDayPendingCount = useMemo(
     () =>
@@ -507,19 +596,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const activeSelectedTask: DisplayTask | null = useMemo(() => {
     if (!selectedTaskId) return null;
     const pool =
-      selectedTaskId.source === 'group'
+      selectedTaskId.source === 'ci'
+        ? mergedCiTasks
+        : selectedTaskId.source === 'group'
         ? mergedGroupTasks
         : selectedTaskId.source === 'store'
         ? mergedStoreTasks
         : mergedIndividualTasks;
     return pool.find((t) => t.id === selectedTaskId.id) || null;
-  }, [selectedTaskId, mergedGroupTasks, mergedStoreTasks, mergedIndividualTasks]);
+  }, [selectedTaskId, mergedCiTasks, mergedGroupTasks, mergedStoreTasks, mergedIndividualTasks]);
 
   const buildOverrideIdentity = (task: DisplayTask) => ({
     taskId: task.id,
     groupTaskId: task.id,
-    scope: task.source === 'store' ? 'store' : 'group',
-    ...(task.source === 'group' && profile?.groupId ? { groupId: profile.groupId } : {}),
+    scope: task.source === 'store' ? 'store' : task.source === 'ci' ? 'ci' : 'group',
+    ...((task.source === 'group' || task.source === 'ci') && profile?.groupId
+      ? { groupId: profile.groupId }
+      : {}),
     ...(task.source === 'store' && profile?.storeCode ? { storeCode: profile.storeCode } : {}),
     uid: profile!.uid,
     userChapa: profile!.chapa || '',
@@ -528,7 +621,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   });
 
   const handleConfirmRead = async (task: DisplayTask) => {
-    if (!profile || (task.source !== 'group' && task.source !== 'store')) return;
+    if (!profile || (task.source !== 'ci' && task.source !== 'group' && task.source !== 'store')) {
+      return;
+    }
     const ref = doc(db, 'users', profile.uid, 'task_overrides', task.id);
     const existing = overridesMap[task.id];
     await setDoc(
@@ -548,7 +643,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     if (!profile) return;
     const nextDone = task.status !== 'done';
 
-    if (task.source === 'group' || task.source === 'store') {
+    if (task.source === 'ci' || task.source === 'group' || task.source === 'store') {
       const ref = doc(db, 'users', profile.uid, 'task_overrides', task.id);
       const existing = overridesMap[task.id];
       await setDoc(
@@ -576,13 +671,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const handleReschedule = async (task: DisplayTask, newDate: Date) => {
     if (!profile) return;
 
-    if (task.source === 'group' || task.source === 'store') {
+    if (task.source === 'ci' || task.source === 'group' || task.source === 'store') {
       const isGlobal =
+        (task.source === 'ci' && canEditCiGlobal) ||
         (task.source === 'group' && canEditGroupGlobal) ||
         (task.source === 'store' && canEditStoreGlobal);
 
       if (isGlobal) {
-        const colName = task.source === 'store' ? 'store_tasks' : 'group_tasks';
+        const colName =
+          task.source === 'store'
+            ? 'store_tasks'
+            : task.source === 'ci'
+            ? 'ci_tasks'
+            : 'group_tasks';
         await updateDoc(doc(db, colName, task.id), {
           dueDate: Timestamp.fromDate(newDate),
           updatedAt: serverTimestamp(),
@@ -626,6 +727,41 @@ export const Dashboard: React.FC<DashboardProps> = ({
     const authorDisplay = profile.chapa
       ? `${profile.chapa} ${profile.nickname || profile.name}`
       : profile.nickname || profile.name;
+
+    if (draft.targetTab === 'ci') {
+      if (draft.id) {
+        await updateDoc(doc(db, 'ci_tasks', draft.id), {
+          title: draft.title,
+          description: draft.description,
+          icon: draft.icon,
+          dueDate: dueTs,
+          priority: draft.priority,
+          forceRead: draft.forceRead,
+          reminders: reminderTimestamps,
+          attachments: draft.attachments,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await addDoc(collection(db, 'ci_tasks'), {
+          groupId: profile.groupId,
+          title: draft.title,
+          description: draft.description,
+          icon: draft.icon,
+          dueDate: dueTs,
+          priority: draft.priority,
+          forceRead: draft.forceRead,
+          reminders: reminderTimestamps,
+          attachments: draft.attachments,
+          createdBy: profile.uid,
+          createdByName: authorDisplay,
+          createdByEmail: profile.email,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        setActiveTab('ci');
+      }
+      return;
+    }
 
     if (draft.targetTab === 'group') {
       if (draft.id) {
@@ -729,7 +865,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const handleDeleteTask = async (task: DisplayTask) => {
     if (!profile) return;
-    if (task.source === 'group') {
+    if (task.source === 'ci') {
+      if (!canEditCiGlobal) return;
+      await deleteDoc(doc(db, 'ci_tasks', task.id));
+    } else if (task.source === 'group') {
       if (!canEditGroupGlobal) return;
       await deleteDoc(doc(db, 'group_tasks', task.id));
     } else if (task.source === 'store') {
@@ -747,14 +886,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
     base.setHours(Math.min(22, now.getHours() + 1), 0, 0, 0);
 
     let defaultTab: TaskTab = 'individual';
-    if (activeTab === 'group' && canCreateGroupTask) defaultTab = 'group';
+    if (activeTab === 'ci' && canCreateCiTask) defaultTab = 'ci';
+    else if (activeTab === 'group' && canCreateGroupTask) defaultTab = 'group';
     else if (activeTab === 'store' && canCreateStoreTask) defaultTab = 'store';
 
     setFormDraft({
       targetTab: defaultTab,
       title: '',
       description: '',
-      icon: 'ClipboardCheck',
+      icon: activeTab === 'ci' ? 'Megaphone' : 'ClipboardCheck',
       dueDateIso: base.toISOString(),
       priority: 'media',
       forceRead: false,
@@ -766,7 +906,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const handleAiParsedTask = (parsed: AiParsedTask) => {
     let tab: TaskTab = 'individual';
-    if (parsed.targetTab === 'group' && canCreateGroupTask) tab = 'group';
+    if (parsed.targetTab === 'ci' && canCreateCiTask) tab = 'ci';
+    else if (parsed.targetTab === 'group' && canCreateGroupTask) tab = 'group';
     else if (parsed.targetTab === 'store' && canCreateStoreTask) tab = 'store';
 
     setFormDraft({
@@ -784,7 +925,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const visibleTabsCount =
-    (hasGroupAccess ? 1 : 0) + (hasStoreAccess ? 1 : 0) + 1;
+    (hasCiAccess ? 1 : 0) + (hasGroupAccess ? 1 : 0) + (hasStoreAccess ? 1 : 0) + 1;
 
   return (
     <div
@@ -820,16 +961,51 @@ export const Dashboard: React.FC<DashboardProps> = ({
       )}
 
       <main className="max-w-5xl mx-auto px-2.5 pt-2 pb-16 space-y-2">
-        {/* Estrutura de 3 Abas: GRUPO (GGL) | LOJA (Unidade) | INDIVIDUAL */}
+        {/* Estrutura de 4 Abas: CI's | GGL | LOJA | Eu */}
         <div
           className={`grid ${
-            visibleTabsCount === 3
+            visibleTabsCount === 4
+              ? 'grid-cols-4'
+              : visibleTabsCount === 3
               ? 'grid-cols-3'
               : visibleTabsCount === 2
               ? 'grid-cols-2'
               : 'grid-cols-1'
           } gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs`}
         >
+          {hasCiAccess && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('ci');
+                if (activeSmartFilter && activeSmartFilter.targetTab !== 'ci') {
+                  setActiveSmartFilter(null);
+                }
+              }}
+              className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
+                activeTab === 'ci'
+                  ? isAdminMode
+                    ? 'bg-[#B91C1C] text-white shadow-2xs'
+                    : 'bg-[#003399] text-white shadow-2xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Megaphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">CI's</span>
+              {ciDayPendingCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black shrink-0 ${
+                    activeTab === 'ci'
+                      ? 'bg-[#FFCC00] text-[#003399]'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {ciDayPendingCount}
+                </span>
+              )}
+            </button>
+          )}
+
           {hasGroupAccess && (
             <button
               type="button"
@@ -950,7 +1126,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           ) : (
             <span className="truncate">
-              {activeTab === 'group'
+              {activeTab === 'ci'
+                ? `Comunicados Internos (CI's) • ${profile?.groupId || ''}`
+                : activeTab === 'group'
                 ? `GGL: ${profile?.groupId || ''}`
                 : activeTab === 'store'
                 ? `Loja: ${activeStoreCode} ${activeStoreName || ''}`.trim()
@@ -994,6 +1172,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <h2 className="text-sm font-bold text-slate-800">
                 {activeSmartFilter
                   ? 'Nenhuma tarefa encontrada para este filtro inteligente'
+                  : activeTab === 'ci'
+                  ? `Nenhum Comunicado Interno (CI) na ${profile?.groupId || 'GGL'} para esta data`
                   : activeTab === 'group'
                   ? `Nenhuma atividade na ${profile?.groupId || 'GGL'} para esta data`
                   : activeTab === 'store'
@@ -1078,6 +1258,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         onEditGlobalTask={
           activeSelectedTask &&
           (activeSelectedTask.source === 'individual' ||
+            (activeSelectedTask.source === 'ci' && canEditCiGlobal) ||
             (activeSelectedTask.source === 'group' && canEditGroupGlobal) ||
             (activeSelectedTask.source === 'store' && canEditStoreGlobal))
             ? (t) => {
@@ -1090,6 +1271,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         onDeleteTask={
           activeSelectedTask &&
           (activeSelectedTask.source === 'individual' ||
+            (activeSelectedTask.source === 'ci' && canEditCiGlobal) ||
             (activeSelectedTask.source === 'group' && canEditGroupGlobal) ||
             (activeSelectedTask.source === 'store' && canEditStoreGlobal))
             ? handleDeleteTask
