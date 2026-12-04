@@ -57,7 +57,7 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           onSelectTask(task);
         }
       }}
-      className={`group flex items-center gap-2.5 px-3 min-h-[52px] py-1.5 bg-white border rounded-xl transition cursor-pointer select-none ${
+      className={`group flex items-center gap-2 sm:gap-2.5 px-2.5 sm:px-3 min-h-[50px] py-1.5 bg-white border rounded-xl transition cursor-pointer select-none ${
         isGlobalAdminRow
           ? 'border-red-300 hover:border-[#B91C1C] bg-white/95'
           : needsForceRead
@@ -67,7 +67,7 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           : 'border-slate-200 hover:border-[#0044CC]/50 shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
       }`}
     >
-      {/* 1. [Checkbox] */}
+      {/* 1. [Checkbox compacto para liberar mais espaço ao texto] */}
       <button
         type="button"
         onClick={(e) => {
@@ -80,7 +80,7 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           onToggleDone(task);
         }}
         aria-label={isDone ? `Reabrir tarefa ${task.title}` : `Concluir tarefa ${task.title}`}
-        className={`w-6 h-6 rounded-md border-2 flex items-center justify-center shrink-0 transition cursor-pointer ${
+        className={`w-4 h-4 rounded-sm border-2 flex items-center justify-center shrink-0 transition cursor-pointer ${
           isDone
             ? 'bg-[#16A34A] border-[#16A34A] text-white'
             : isGlobalAdminRow
@@ -88,7 +88,7 @@ export const TaskRow: React.FC<TaskRowProps> = ({
             : 'border-slate-300 hover:border-[#003399] bg-white'
         }`}
       >
-        {isDone && <Check className="w-3.5 h-3.5 stroke-[3]" aria-hidden="true" />}
+        {isDone && <Check className="w-2.5 h-2.5 stroke-[3.5]" aria-hidden="true" />}
       </button>
 
       {/* 2. [Ícone da Atividade / Anexo] */}
@@ -139,10 +139,11 @@ export const TaskRow: React.FC<TaskRowProps> = ({
       <div className="flex items-center gap-1 shrink-0">
         {isOverdue && (
           <span
-            title="Tarefa com data vencida e ainda não concluída"
+            title="Tarefa atrasada"
+            aria-label="Atrasada"
             className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-[#DC2626] text-white text-[10px] font-extrabold uppercase tracking-tight"
           >
-            Atrasada
+            AT
           </span>
         )}
 
