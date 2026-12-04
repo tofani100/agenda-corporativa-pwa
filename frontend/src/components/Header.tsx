@@ -119,15 +119,17 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Linha 1 Ultra-Compacta (~34px) */}
         <div className="flex items-center justify-between gap-2 h-8">
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <div className="w-6 h-6 rounded-md bg-[#FFCC00] text-[#003399] font-black text-xs flex items-center justify-center shrink-0">
-              P
+            <div className="hidden sm:flex items-center gap-2 min-w-0">
+              <div className="w-6 h-6 rounded-md bg-[#FFCC00] text-[#003399] font-black text-xs flex items-center justify-center shrink-0">
+                P
+              </div>
+              <span className="font-extrabold text-sm tracking-tight whitespace-nowrap truncate">
+                Agenda Pernambucanas
+              </span>
             </div>
-            <span className="font-extrabold text-sm tracking-tight whitespace-nowrap truncate">
-              Agenda Pernambucanas
-            </span>
-            {storeBadge && (
-              <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-medium text-white/90 whitespace-nowrap">
-                {storeBadge}
+            {(storeBadge || profile?.groupId) && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-medium text-white/90 whitespace-nowrap truncate">
+                {storeBadge || profile?.groupId}
               </span>
             )}
           </div>

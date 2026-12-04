@@ -57,7 +57,7 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           onSelectTask(task);
         }
       }}
-      className={`group flex items-center gap-2 sm:gap-2.5 px-2.5 sm:px-3 min-h-[50px] py-1.5 bg-white border rounded-xl transition cursor-pointer select-none ${
+      className={`group flex items-center gap-2 sm:gap-2.5 px-2.5 sm:px-3 h-[52px] py-1 bg-white border rounded-xl transition cursor-pointer select-none ${
         isGlobalAdminRow
           ? 'border-red-300 hover:border-[#B91C1C] bg-white/95'
           : needsForceRead
@@ -114,10 +114,10 @@ export const TaskRow: React.FC<TaskRowProps> = ({
         )}
       </div>
 
-      {/* 3. [Título truncado em 1 linha] */}
+      {/* 3. [Título com quebra proporcional em até 2 linhas dentro da altura fixa do card] */}
       <div className="flex-1 min-w-0">
         <p
-          className={`text-sm font-semibold truncate ${
+          className={`text-[13px] sm:text-sm font-semibold leading-[1.2] line-clamp-2 break-words ${
             isDone ? 'line-through text-slate-400' : 'text-slate-900'
           }`}
         >
