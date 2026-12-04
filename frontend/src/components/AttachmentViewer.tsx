@@ -18,6 +18,56 @@ interface AttachmentViewerProps {
   onClose: () => void;
 }
 
+// Cache leve em memória dos últimos 5 PDFs baixados para reabertura instantânea (0ms)
+const pdfBytesCache = new Map<string, Uint8Array>();
+
+async function fetchPdfBytesWithRetry(url: string, maxAttempts = 3): Promise<Uint8Array> {
+  const cached = pdfBytesCache.get(url);
+  if (cached) {
+    // Retorna cópia porque o pdf.js transfere o buffer para o Web Worker
+    return cached.slice();
+  }
+
+  let lastErr: unknown = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 20000);
+      const res = await fetch(url, {
+        method: 'GET',
+        mode: 'cors',
+        credentials: 'omit',
+        cache: 'force-cache',
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength < 100) {
+        throw new Error('PDF vazio ou incompleto');
+      }
+
+      const bytes = new Uint8Array(buf);
+      if (pdfBytesCache.size >= 5) {
+        const oldestKey = pdfBytesCache.keys().next().value;
+        if (oldestKey) pdfBytesCache.delete(oldestKey);
+      }
+      pdfBytesCache.set(url, bytes);
+      return bytes.slice();
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, attempt * 800));
+      }
+    }
+  }
+
+  throw lastErr || new Error('Falha ao baixar PDF');
+}
+
 export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
   attachment,
   onClose,
@@ -119,32 +169,57 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
         /\.(xlsx|xls|csv)$/i.test(attachment.name))
   );
 
-  // Carrega PDF sob demanda com pdf.js
+  // Carrega PDF sob demanda com pdf.js via download único + retry automático (evita erro de 1ª abertura no mobile)
   useEffect(() => {
     if (!attachment || !isPdf) return;
     let cancelled = false;
+    let activeTask: any = null;
 
     (async () => {
       setLoadingAsset(true);
       setAssetError(null);
       try {
-        const pdfjs = await import('pdfjs-dist');
-        pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+        const [pdfjs, bytes] = await Promise.all([
+          import('pdfjs-dist'),
+          fetchPdfBytesWithRetry(attachment.url, 3),
+        ]);
+        if (cancelled) return;
+
+        const workerUrl = new URL(
           'pdfjs-dist/build/pdf.worker.min.mjs',
           import.meta.url
         ).toString();
+        if (pdfjs.GlobalWorkerOptions.workerSrc !== workerUrl) {
+          pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+        }
 
-        const loadingTask = pdfjs.getDocument({
-          url: attachment.url,
-          withCredentials: false,
-        });
-        const loaded = await loadingTask.promise;
+        const openDoc = async (data: Uint8Array) => {
+          activeTask = pdfjs.getDocument({
+            data,
+            disableStream: true,
+            disableAutoFetch: true,
+          });
+          return activeTask.promise;
+        };
+
+        let loaded: any;
+        try {
+          loaded = await openDoc(bytes);
+        } catch {
+          // Retentativa automática única caso o Web Worker esteja inicializando na 1ª abertura mobile
+          await new Promise((r) => setTimeout(r, 400));
+          if (cancelled) return;
+          const freshBytes = await fetchPdfBytesWithRetry(attachment.url, 2);
+          if (cancelled) return;
+          loaded = await openDoc(freshBytes);
+        }
+
         if (!cancelled) {
           setPdfDoc(loaded);
           setPdfTotalPages(loaded.numPages);
           setPdfPage(1);
         }
-      } catch (err: any) {
+      } catch {
         if (!cancelled) {
           setAssetError(
             'Não foi possível renderizar o PDF inline. Você pode abri-lo ou baixá-lo diretamente abaixo.'
@@ -157,6 +232,9 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
 
     return () => {
       cancelled = true;
+      if (activeTask && typeof activeTask.destroy === 'function') {
+        activeTask.destroy().catch(() => {});
+      }
     };
   }, [attachment, isPdf]);
 
