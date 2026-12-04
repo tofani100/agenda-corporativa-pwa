@@ -25,7 +25,12 @@ export interface AccessRequest {
   name: string;
   chapa: string;
   nickname: string;
+  requestedGroupId: string;
+  requestedStoreCode: string;
+  requestedStoreName: string;
   requestedStore: string;
+  isRegionalOnly: boolean;
+  submitted?: boolean;
   photoURL: string | null;
   status: 'pending';
   requestedAt?: Date | null;

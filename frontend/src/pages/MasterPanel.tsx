@@ -46,7 +46,10 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
   const [users, setUsers] = useState<AuthorizedUser[]>([]);
   const [pendingRequests, setPendingRequests] = useState<AccessRequest[]>([]);
   const [quickApproveOpts, setQuickApproveOpts] = useState<
-    Record<string, { storeCode: string; hasGroupAccess: boolean; role: UserRole }>
+    Record<
+      string,
+      { groupId: string; storeCode: string; hasGroupAccess: boolean; role: UserRole }
+    >
   >({});
   const [groups, setGroups] = useState<CorporateGroup[]>([]);
   const [stores, setStores] = useState<StoreUnit[]>([]);
@@ -142,7 +145,12 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
           name: String(data.name || ''),
           chapa: String(data.chapa || ''),
           nickname: String(data.nickname || ''),
+          requestedGroupId: String(data.requestedGroupId || ''),
+          requestedStoreCode: String(data.requestedStoreCode || ''),
+          requestedStoreName: String(data.requestedStoreName || ''),
           requestedStore: String(data.requestedStore || ''),
+          isRegionalOnly: Boolean(data.isRegionalOnly),
+          submitted: Boolean(data.submitted),
           photoURL: data.photoURL || null,
           status: 'pending',
           requestedAt: data.requestedAt?.toDate ? data.requestedAt.toDate() : null,
@@ -164,25 +172,36 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
 
   const getQuickOpt = (req: AccessRequest) => {
     if (quickApproveOpts[req.email]) return quickApproveOpts[req.email];
-    const detectedStore = stores.find(
-      (s) =>
-        req.requestedStore &&
-        (req.requestedStore.includes(s.code) ||
-          req.requestedStore.toLowerCase().includes(s.name.toLowerCase()))
-    );
+
+    const matchedStore =
+      stores.find((s) => req.requestedStoreCode && s.code === req.requestedStoreCode) ||
+      stores.find(
+        (s) =>
+          req.requestedStore &&
+          (req.requestedStore.includes(s.code) ||
+            req.requestedStore.toLowerCase().includes(s.name.toLowerCase()))
+      );
+
+    const resolvedGroup =
+      req.requestedGroupId || matchedStore?.groupId || '';
+
     return {
-      storeCode: detectedStore?.code || profile?.storeCode || stores[0]?.code || '',
-      hasGroupAccess: false,
+      groupId: resolvedGroup,
+      storeCode: req.isRegionalOnly ? '' : matchedStore?.code || req.requestedStoreCode || '',
+      hasGroupAccess: Boolean(req.isRegionalOnly || resolvedGroup),
       role: 'user' as UserRole,
     };
   };
 
   const handleQuickApprove = async (req: AccessRequest) => {
     const opt = getQuickOpt(req);
+    if (!opt.groupId && !opt.storeCode) {
+      setFeedback('Selecione pelo menos uma GGL (Grupo) ou Loja antes de aprovar.');
+      return;
+    }
+
     const matchedStore = stores.find((s) => s.code === opt.storeCode);
-    const grpName = opt.hasGroupAccess
-      ? matchedStore?.groupId || groups[0]?.name || profile?.groupId || 'GGL 04'
-      : '';
+    const grpName = opt.groupId || matchedStore?.groupId || '';
 
     setSaving(true);
     setFeedback(null);
@@ -193,18 +212,22 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
         name: req.name || req.email.split('@')[0],
         nickname: req.nickname || '',
         role: opt.role,
-        groupId: grpName,
+        groupId: opt.hasGroupAccess ? grpName : '',
         hasGroupAccess: Boolean(opt.hasGroupAccess && grpName),
-        canPostToGroup: opt.hasGroupAccess && opt.role !== 'user',
+        canPostToGroup: Boolean(opt.hasGroupAccess && opt.role !== 'user'),
         storeCode: matchedStore ? matchedStore.code : opt.storeCode,
-        storeName: matchedStore ? matchedStore.name : '',
-        canPostToStore: opt.role !== 'user',
+        storeName: matchedStore ? matchedStore.name : req.requestedStoreName || '',
+        canPostToStore: Boolean(opt.storeCode && opt.role !== 'user'),
         active: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
       await deleteDoc(doc(db, 'access_requests', req.email));
-      setFeedback(`Acesso de "${req.name || req.email}" aprovado com sucesso!`);
+      setFeedback(
+        `Acesso de "${req.chapa ? `${req.chapa} ` : ''}${req.name || req.email}" aprovado em ${
+          grpName || 'Sem GGL'
+        }${matchedStore ? ` • Loja ${matchedStore.code}` : ' (Diretor Regional)'}!`
+      );
     } catch (err: any) {
       setFeedback(`Erro ao aprovar acesso: ${err?.message}`);
     } finally {
@@ -430,18 +453,8 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
         </button>
       </div>
 
-      {/* 3 Sub-abas do Painel Master */}
+      {/* 3 Sub-abas do Painel Master na ordem lógica: 1. Grupos → 2. Lojas → 3. Equipe */}
       <div className="grid grid-cols-3 gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
-        <button
-          type="button"
-          onClick={() => setSection('users')}
-          className={`py-1.5 px-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer ${
-            section === 'users' ? 'bg-[#003399] text-white' : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Equipe ({users.length})</span>
-        </button>
         <button
           type="button"
           onClick={() => setSection('groups')}
@@ -449,8 +462,8 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
             section === 'groups' ? 'bg-[#003399] text-white' : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
-          <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Grupos ({groups.length})</span>
+          <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>1. Grupos ({groups.length})</span>
         </button>
         <button
           type="button"
@@ -459,8 +472,23 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
             section === 'stores' ? 'bg-[#003399] text-white' : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
-          <Store className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Lojas ({stores.length})</span>
+          <Store className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>2. Lojas ({stores.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('users')}
+          className={`py-1.5 px-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer ${
+            section === 'users' ? 'bg-[#003399] text-white' : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <UserPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>3. Equipe ({users.length})</span>
+          {pendingRequests.length > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full bg-[#FFCC00] text-[#003399] text-[10px] font-black">
+              {pendingRequests.length}
+            </span>
+          )}
         </button>
       </div>
 
@@ -489,6 +517,9 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
               <div className="space-y-2">
                 {pendingRequests.map((req) => {
                   const opt = getQuickOpt(req);
+                  const filteredStores = opt.groupId
+                    ? stores.filter((s) => s.groupId === opt.groupId)
+                    : stores;
                   return (
                     <div
                       key={req.email}
@@ -506,13 +537,29 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                               {req.name || req.email}
                               {req.nickname ? ` (${req.nickname})` : ''}
                             </span>
+                            {req.isRegionalOnly && (
+                              <span className="px-1.5 py-0.5 rounded-sm bg-blue-100 text-[#003399] text-[10px] font-extrabold">
+                                Diretor Regional
+                              </span>
+                            )}
                           </div>
                           <p className="text-[11px] text-slate-600 break-all">{req.email}</p>
-                          {req.requestedStore && (
-                            <p className="text-[10px] font-semibold text-[#003399] mt-0.5">
-                              Loja informada: {req.requestedStore}
-                            </p>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            {req.requestedGroupId ? (
+                              <span className="px-1.5 py-0.5 rounded-sm bg-blue-50 text-[#003399] text-[10px] font-bold">
+                                GGL solicitada: {req.requestedGroupId}
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded-sm bg-slate-100 text-slate-500 text-[10px] font-semibold">
+                                GGL não informada
+                              </span>
+                            )}
+                            {req.requestedStore && (
+                              <span className="px-1.5 py-0.5 rounded-sm bg-slate-100 text-slate-700 text-[10px] font-bold">
+                                Loja: {req.requestedStore}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <button
                           type="button"
@@ -524,7 +571,34 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 items-center">
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 items-center">
+                        {/* Seletor de Grupo (GGL) */}
+                        <select
+                          aria-label={`GGL para ${req.email}`}
+                          value={opt.groupId}
+                          onChange={(e) => {
+                            const nextGrp = e.target.value;
+                            setQuickApproveOpts((prev) => ({
+                              ...prev,
+                              [req.email]: {
+                                ...opt,
+                                groupId: nextGrp,
+                                storeCode: '',
+                                hasGroupAccess: Boolean(nextGrp),
+                              },
+                            }));
+                          }}
+                          className="px-2 py-1.5 rounded-lg border border-blue-300 text-[11px] font-bold bg-white text-[#003399]"
+                        >
+                          <option value="">Selecione GGL...</option>
+                          {groups.map((g) => (
+                            <option key={g.id} value={g.name}>
+                              {g.name}
+                            </option>
+                          ))}
+                        </select>
+
+                        {/* Seletor de Loja filtrado pela GGL */}
                         <select
                           aria-label={`Loja para ${req.email}`}
                           value={opt.storeCode}
@@ -536,14 +610,15 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                           }
                           className="px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white"
                         >
-                          <option value="">Sem Loja</option>
-                          {stores.map((s) => (
+                          <option value="">Sem Loja (Diretor Regional)</option>
+                          {filteredStores.map((s) => (
                             <option key={s.code} value={s.code}>
                               {s.code} {s.name}
                             </option>
                           ))}
                         </select>
 
+                        {/* Seletor de Perfil */}
                         <select
                           aria-label={`Perfil para ${req.email}`}
                           value={opt.role}
@@ -557,6 +632,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                         >
                           <option value="user">Colaborador</option>
                           <option value="admin">Admin</option>
+                          <option value="master">Master</option>
                         </select>
 
                         <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#003399] cursor-pointer px-1">
@@ -571,14 +647,14 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                             }
                             className="accent-[#003399]"
                           />
-                          <span>Acesso Grupo</span>
+                          <span>Aba Grupo</span>
                         </label>
 
                         <button
                           type="button"
                           disabled={saving}
                           onClick={() => handleQuickApprove(req)}
-                          className="py-1.5 px-3 rounded-lg bg-[#16A34A] hover:brightness-105 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                          className="col-span-2 sm:col-span-1 py-1.5 px-3 rounded-lg bg-[#16A34A] hover:brightness-105 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
                         >
                           ✓ Aprovar
                         </button>

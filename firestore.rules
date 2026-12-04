@@ -153,6 +153,11 @@ rules_version = '2';
 //      - chapa: string | null (optional, <= 20 chars)
 //      - nickname: string | null (optional, <= 80 chars)
 //      - requestedStore: string | null (optional, <= 100 chars)
+//      - requestedGroupId: string | null (optional, <= 100 chars)
+//      - requestedStoreCode: string | null (optional, <= 20 chars)
+//      - requestedStoreName: string | null (optional, <= 150 chars)
+//      - isRegionalOnly: bool (optional)
+//      - submitted: bool (optional — indicates the user finished filling the onboarding form)
 //      - photoURL: string | null (optional, http/https URL <= 2048 chars)
 //      - status: string (required, strictly 'pending' — requester can never self-approve)
 //      - requestedAt: timestamp | null (optional)
@@ -398,7 +403,9 @@ service cloud.firestore {
       return hasRequiredFields(data, ['email', 'status'])
         && hasOnlyAllowedFields(data, [
           'email', 'uid', 'name', 'chapa', 'nickname',
-          'requestedStore', 'photoURL', 'status', 'requestedAt', 'updatedAt'
+          'requestedStore', 'requestedGroupId', 'requestedStoreCode',
+          'requestedStoreName', 'isRegionalOnly', 'submitted',
+          'photoURL', 'status', 'requestedAt', 'updatedAt'
         ])
         && data.email is string && data.email.size() <= 254 && data.email == emailId
         && data.status == 'pending'
@@ -408,6 +415,11 @@ service cloud.firestore {
         && isOptionalString(data, 'chapa', 20)
         && isOptionalString(data, 'nickname', 80)
         && isOptionalString(data, 'requestedStore', 100)
+        && isOptionalString(data, 'requestedGroupId', 100)
+        && isOptionalString(data, 'requestedStoreCode', 20)
+        && isOptionalString(data, 'requestedStoreName', 150)
+        && (!('isRegionalOnly' in data) || data.isRegionalOnly is bool)
+        && (!('submitted' in data) || data.submitted is bool)
         && (!('photoURL' in data) || data.photoURL == null || data.photoURL == '' || isValidUrl(data.photoURL))
         && isOptionalTimestamp(data, 'requestedAt')
         && isOptionalTimestamp(data, 'updatedAt');
@@ -673,9 +685,9 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // Catálogo de Grupos Regionais (GGL) — gerenciado exclusivamente pelo Master
+    // Catálogo de Grupos Regionais (GGL) — leitura para usuários autenticados (onboarding); escrita exclusiva do Master
     match /groups/{groupId} {
-      allow read: if isAuthorized();
+      allow read: if isSignedIn();
       allow create: if isMaster()
         && isValidGroup(request.resource.data);
       allow update: if isMaster()
@@ -684,9 +696,9 @@ service cloud.firestore {
       allow delete: if isMaster();
     }
 
-    // Catálogo de Lojas / Unidades de Negócio — gerenciado exclusivamente pelo Master
+    // Catálogo de Lojas / Unidades de Negócio — leitura para usuários autenticados (onboarding); escrita exclusiva do Master
     match /stores/{storeCode} {
-      allow read: if isAuthorized();
+      allow read: if isSignedIn();
       allow create: if isMaster()
         && isValidStore(request.resource.data);
       allow update: if isMaster()

@@ -25,13 +25,14 @@ import {
   appleProvider,
   requestPushNotificationToken,
 } from '../services/firebase';
-import { UserProfile } from '../types';
+import { AccessRequest, UserProfile } from '../types';
 
 export interface PendingApprovalUser {
   uid: string;
   email: string;
   name: string;
   photoURL: string | null;
+  existingRequest?: AccessRequest | null;
 }
 
 interface AuthContextValue {
@@ -50,7 +51,10 @@ interface AuthContextValue {
     chapa: string;
     name: string;
     nickname: string;
-    requestedStore: string;
+    requestedGroupId: string;
+    requestedStoreCode: string;
+    requestedStoreName: string;
+    isRegionalOnly: boolean;
   }) => Promise<void>;
   logout: () => Promise<void>;
   enableNotifications: () => Promise<boolean>;
@@ -102,29 +106,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             return;
           }
 
-          // Caso 2: Novo colaborador ainda não cadastrado na Whitelist -> registra automaticamente em /access_requests/{email}
+          // Caso 2: Novo colaborador ainda não cadastrado na Whitelist -> direciona para preenchimento obrigatório de GGL + Loja (ou Diretor Regional)
           if (!whitelistSnap.exists()) {
+            let existingRequest: AccessRequest | null = null;
             try {
-              const reqRef = doc(db, 'access_requests', emailLower);
-              const existingReq = await getDoc(reqRef);
-              await setDoc(
-                reqRef,
-                {
+              const reqSnap = await getDoc(doc(db, 'access_requests', emailLower));
+              if (reqSnap.exists()) {
+                const d = reqSnap.data();
+                existingRequest = {
                   email: emailLower,
-                  uid: user.uid,
-                  name:
-                    (existingReq.exists() && existingReq.data()?.name) ||
-                    user.displayName ||
-                    emailLower.split('@')[0],
-                  photoURL: user.photoURL || null,
+                  uid: String(d.uid || user.uid),
+                  name: String(d.name || user.displayName || ''),
+                  chapa: String(d.chapa || ''),
+                  nickname: String(d.nickname || ''),
+                  requestedGroupId: String(d.requestedGroupId || ''),
+                  requestedStoreCode: String(d.requestedStoreCode || ''),
+                  requestedStoreName: String(d.requestedStoreName || ''),
+                  requestedStore: String(d.requestedStore || ''),
+                  isRegionalOnly: Boolean(d.isRegionalOnly),
+                  submitted: Boolean(d.submitted ?? Boolean(d.requestedGroupId)),
+                  photoURL: d.photoURL || user.photoURL || null,
                   status: 'pending',
-                  ...(existingReq.exists() ? {} : { requestedAt: serverTimestamp() }),
-                  updatedAt: serverTimestamp(),
-                },
-                { merge: true }
-              );
-            } catch (reqErr) {
-              console.warn('[Access Request Auto-Register Info]:', reqErr);
+                };
+              }
+            } catch {
+              // Ignora erro transitório
             }
 
             setProfile(null);
@@ -132,8 +138,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setPendingApprovalUser({
               uid: user.uid,
               email: emailLower,
-              name: user.displayName || '',
+              name: existingRequest?.name || user.displayName || '',
               photoURL: user.photoURL || null,
+              existingRequest,
             });
             setUnauthorizedMessage(null);
             setLoading(false);
@@ -255,7 +262,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (name.trim()) {
       await updateProfile(cred.user, { displayName: name.trim() });
     }
-    // O listener onSnapshot acima detectará se já está na Whitelist ou registrará automaticamente em /access_requests
   };
 
   const sendPasswordReset = async (email: string) => {
@@ -276,24 +282,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     chapa: string;
     name: string;
     nickname: string;
-    requestedStore: string;
+    requestedGroupId: string;
+    requestedStoreCode: string;
+    requestedStoreName: string;
+    isRegionalOnly: boolean;
   }) => {
     if (!pendingApprovalUser) return;
     const reqRef = doc(db, 'access_requests', pendingApprovalUser.email);
-    await setDoc(
-      reqRef,
-      {
-        email: pendingApprovalUser.email,
-        uid: pendingApprovalUser.uid,
-        chapa: details.chapa.replace(/\D/g, '').slice(0, 6),
-        name: details.name.trim(),
-        nickname: details.nickname.trim(),
-        requestedStore: details.requestedStore.trim(),
-        photoURL: pendingApprovalUser.photoURL,
-        status: 'pending',
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
+    const storeLabel = details.isRegionalOnly
+      ? 'Diretor Regional (Somente GGL)'
+      : `${details.requestedStoreCode} ${details.requestedStoreName}`.trim();
+
+    const payload = {
+      email: pendingApprovalUser.email,
+      uid: pendingApprovalUser.uid,
+      chapa: details.chapa.replace(/\D/g, '').slice(0, 6),
+      name: details.name.trim(),
+      nickname: details.nickname.trim(),
+      requestedGroupId: details.requestedGroupId.trim(),
+      requestedStoreCode: details.isRegionalOnly ? '' : details.requestedStoreCode.trim(),
+      requestedStoreName: details.isRegionalOnly ? '' : details.requestedStoreName.trim(),
+      requestedStore: storeLabel,
+      isRegionalOnly: details.isRegionalOnly,
+      submitted: true,
+      photoURL: pendingApprovalUser.photoURL,
+      status: 'pending' as const,
+      requestedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await setDoc(reqRef, payload, { merge: true });
+
+    setPendingApprovalUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            name: payload.name,
+            existingRequest: {
+              ...payload,
+              requestedAt: new Date(),
+              updatedAt: new Date(),
+            },
+          }
+        : prev
     );
   };
 
