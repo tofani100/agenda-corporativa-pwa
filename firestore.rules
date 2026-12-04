@@ -772,8 +772,8 @@ service cloud.firestore {
 
     // Whitelist: Master (global), Diretor Regional (escopo GGL, exceto master) e Gerente (escopo Loja, somente user não-Diretor); usuário lê o próprio registro
     match /authorized_users/{email} {
-      allow read: if isMaster()
-        || (isSignedIn() && authEmail() == email)
+      allow read: if (isSignedIn() && authEmail() == email)
+        || isMaster()
         || isRegionalDirectorInGroup(resource.data.get('groupId', ''))
         || isStoreManagerInStore(resource.data.get('storeCode', ''));
       allow create: if email == email.lower()
@@ -818,8 +818,8 @@ service cloud.firestore {
 
     // Solicitações automáticas de acesso à Whitelist (usuário solicita para si; Master, Diretor Regional do GGL ou Gerente da Loja aprovam/rejeitam)
     match /access_requests/{email} {
-      allow read: if isMaster()
-        || (isSignedIn() && authEmail() == email)
+      allow read: if (isSignedIn() && authEmail() == email)
+        || isMaster()
         || isRegionalDirectorInGroup(resource.data.get('requestedGroupId', ''))
         || (
           isStoreManagerInStore(resource.data.get('requestedStoreCode', ''))

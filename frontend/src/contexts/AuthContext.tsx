@@ -91,9 +91,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const emailLower = user.email.toLowerCase().trim();
       const whitelistRef = doc(db, 'authorized_users', emailLower);
 
-      unsubWhitelist = onSnapshot(
-        whitelistRef,
-        async (whitelistSnap) => {
+      // Garante que o ID Token do Firebase Auth já esteja propagado antes de abrir o listener do Firestore no mobile
+      try {
+        await user.getIdToken();
+      } catch {
+        // Segue normalmente se offline (cache persistente)
+      }
+
+      let retriedAuth = false;
+
+      const attachWhitelistListener = () => {
+        if (unsubWhitelist) {
+          unsubWhitelist();
+          unsubWhitelist = null;
+        }
+        unsubWhitelist = onSnapshot(
+          whitelistRef,
+          async (whitelistSnap) => {
           // Caso 1: Usuário explicitamente bloqueado na Whitelist (active: false)
           if (whitelistSnap.exists() && whitelistSnap.data()?.active !== true) {
             setProfile(null);
@@ -236,16 +250,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
         async (err) => {
           console.error('[Whitelist Validation Error]:', err);
+          if (!retriedAuth) {
+            retriedAuth = true;
+            try {
+              await user.getIdToken(true);
+              await new Promise((r) => setTimeout(r, 600));
+              attachWhitelistListener();
+              return;
+            } catch {
+              // Cai no tratamento abaixo se falhar novamente
+            }
+          }
           setProfile(null);
           setFirebaseUser(null);
           setPendingApprovalUser(null);
           setUnauthorizedMessage(
-            `Não foi possível validar o acesso de "${emailLower}". Tente novamente ou contate o Gestor Master.`
+            `Não foi possível validar o acesso de "${emailLower}" (${err?.code || 'rede'}). Tente novamente ou contate o Gestor Master.`
           );
           setLoading(false);
           await signOut(auth);
         }
       );
+      };
+
+      attachWhitelistListener();
     });
 
     return () => {
