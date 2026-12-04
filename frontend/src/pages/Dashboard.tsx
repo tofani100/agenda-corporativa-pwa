@@ -971,7 +971,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               : visibleTabsCount === 2
               ? 'grid-cols-2'
               : 'grid-cols-1'
-          } gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs`}
+          } gap-0.5 sm:gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs`}
         >
           {hasCiAccess && (
             <button
@@ -982,7 +982,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   setActiveSmartFilter(null);
                 }
               }}
-              className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1 py-1.5 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer min-w-0 ${
                 activeTab === 'ci'
                   ? isAdminMode
                     ? 'bg-[#B91C1C] text-white shadow-2xs'
@@ -990,11 +990,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <Megaphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">CI's</span>
+              <Megaphone className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">CI's</span>
               {ciDayPendingCount > 0 && (
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black shrink-0 ${
+                  className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[9px] sm:text-[10px] font-black shrink-0 ${
                     activeTab === 'ci'
                       ? 'bg-[#FFCC00] text-[#003399]'
                       : 'bg-slate-200 text-slate-700'
@@ -1015,7 +1015,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   setActiveSmartFilter(null);
                 }
               }}
-              className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1 py-1.5 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer min-w-0 ${
                 activeTab === 'group'
                   ? isAdminMode
                     ? 'bg-[#B91C1C] text-white shadow-2xs'
@@ -1023,11 +1023,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">GGL</span>
+              <Users className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">GGL</span>
               {groupDayPendingCount > 0 && (
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black shrink-0 ${
+                  className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[9px] sm:text-[10px] font-black shrink-0 ${
                     activeTab === 'group'
                       ? 'bg-[#FFCC00] text-[#003399]'
                       : 'bg-slate-200 text-slate-700'
@@ -1048,7 +1048,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   setActiveSmartFilter(null);
                 }
               }}
-              className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1 py-1.5 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer min-w-0 ${
                 activeTab === 'store'
                   ? isAdminMode
                     ? 'bg-[#B91C1C] text-white shadow-2xs'
@@ -1056,11 +1056,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <Store className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">LOJA</span>
+              <Store className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">LOJA</span>
               {storeDayPendingCount > 0 && (
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black shrink-0 ${
+                  className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[9px] sm:text-[10px] font-black shrink-0 ${
                     activeTab === 'store'
                       ? 'bg-[#FFCC00] text-[#003399]'
                       : 'bg-slate-200 text-slate-700'
@@ -1080,17 +1080,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 setActiveSmartFilter(null);
               }
             }}
-            className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1 py-1.5 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer min-w-0 ${
               activeTab === 'individual'
                 ? 'bg-[#003399] text-white shadow-2xs'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Eu</span>
+            <User className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="whitespace-nowrap">Eu</span>
             {individualDayPendingCount > 0 && (
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black shrink-0 ${
+                className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[9px] sm:text-[10px] font-black shrink-0 ${
                   activeTab === 'individual'
                     ? 'bg-[#FFCC00] text-[#003399]'
                     : 'bg-slate-200 text-slate-700'
