@@ -930,7 +930,20 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                   id="wl-role"
                   disabled={isStoreManager}
                   value={role}
-                  onChange={(e) => setRole(e.target.value as UserRole)}
+                  onChange={(e) => {
+                    const nextRole = e.target.value as UserRole;
+                    setRole(nextRole);
+                    if (nextRole === 'user') {
+                      // Ao retornar para Colaborador (user), revoga automaticamente permissões herdadas de Admin/Master
+                      setCanPostToGroup(false);
+                      setHasGroupAccess(false);
+                      setCanPostToStore(jobTitle === 'Gerente');
+                    } else {
+                      setHasGroupAccess(true);
+                      setCanPostToGroup(true);
+                      setCanPostToStore(true);
+                    }
+                  }}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white disabled:bg-slate-100"
                 >
                   <option value="user">Colaborador (user)</option>
