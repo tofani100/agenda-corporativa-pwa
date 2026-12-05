@@ -67,6 +67,10 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
   const [stores, setStores] = useState<StoreUnit[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
+  const [confirmDeleteEmail, setConfirmDeleteEmail] = useState<string | null>(null);
+
+  const isDefaultGglViewerJob = (title?: string) =>
+    title === 'Diretor Regional' || title === 'Gerente' || title === 'Supervisor';
 
   // Form Colaborador (Whitelist + Chapa + Apelido + Cargo + Loja + GGL)
   const [email, setEmail] = useState<string>('');
@@ -246,9 +250,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
         : safeJobTitle === 'Diretor Regional'
         ? ''
         : matchedStore?.code || req.requestedStoreCode || '',
-      hasGroupAccess: Boolean(
-        safeJobTitle === 'Diretor Regional' || safeJobTitle === 'Gerente'
-      ),
+      hasGroupAccess: isDefaultGglViewerJob(safeJobTitle),
       role: resolvedRole,
       jobTitle: safeJobTitle,
     };
@@ -501,6 +503,29 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
     });
   };
 
+  const handleDeleteUserPermanently = async (u: AuthorizedUser) => {
+    if (
+      u.role === 'master' ||
+      u.email.toLowerCase() === 'tofani100@gmail.com' ||
+      u.email.toLowerCase() === profile?.email?.toLowerCase()
+    ) {
+      setFeedback('Proteção ativa: o Gestor Master não pode ser excluído pela plataforma.');
+      setConfirmDeleteEmail(null);
+      return;
+    }
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await deleteDoc(doc(db, 'authorized_users', u.email));
+      setConfirmDeleteEmail(null);
+      setFeedback(`Usuário "${u.name || u.email}" excluído definitivamente da Whitelist.`);
+    } catch (err: any) {
+      setFeedback(`Erro ao excluir usuário: ${err?.message || 'verifique permissões'}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const toggleGroupAccess = async (u: AuthorizedUser) => {
     const nextAccess = !u.hasGroupAccess;
     const defaultGrp = u.groupId || groups[0]?.name || profile?.groupId || 'GGL 04';
@@ -708,10 +733,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                                 jobTitle: nextTitle,
                                 role: nextRole,
                                 storeCode: nextTitle === 'Diretor Regional' ? '' : opt.storeCode,
-                                hasGroupAccess:
-                                  nextTitle === 'Diretor Regional' || nextTitle === 'Gerente'
-                                    ? true
-                                    : opt.hasGroupAccess,
+                                hasGroupAccess: isDefaultGglViewerJob(nextTitle),
                               },
                             }));
                           }}
@@ -907,8 +929,19 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                       setRole('admin');
                       setSelectedStoreCode('');
                       setHasGroupAccess(true);
+                      setCanPostToGroup(true);
                     } else if (next === 'Gerente') {
+                      setHasGroupAccess(true);
                       setCanPostToStore(true);
+                      if (role === 'user') setCanPostToGroup(false);
+                    } else if (next === 'Supervisor') {
+                      setHasGroupAccess(true);
+                      if (role === 'user') setCanPostToGroup(false);
+                    } else {
+                      if (role === 'user') {
+                        setHasGroupAccess(false);
+                        setCanPostToGroup(false);
+                      }
                     }
                   }}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold"
@@ -934,9 +967,10 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                     const nextRole = e.target.value as UserRole;
                     setRole(nextRole);
                     if (nextRole === 'user') {
-                      // Ao retornar para Colaborador (user), revoga automaticamente permissões herdadas de Admin/Master
+                      // Ao retornar para Colaborador (user), revoga edição em GGL/CI's;
+                      // Regional, Gerente e Supervisor mantêm visualização padrão da GGL/CI's
                       setCanPostToGroup(false);
-                      setHasGroupAccess(false);
+                      setHasGroupAccess(isDefaultGglViewerJob(jobTitle));
                       setCanPostToStore(jobTitle === 'Gerente');
                     } else {
                       setHasGroupAccess(true);
@@ -1091,7 +1125,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => loadUserIntoForm(u)}
@@ -1122,7 +1156,50 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                       )}
                       <span>{u.active ? 'Bloquear' : 'Ativar'}</span>
                     </button>
+
+                    {isMaster &&
+                      u.role !== 'master' &&
+                      u.email.toLowerCase() !== 'tofani100@gmail.com' &&
+                      u.email.toLowerCase() !== profile?.email?.toLowerCase() && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmDeleteEmail((prev) => (prev === u.email ? null : u.email))
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-red-50 text-[#B91C1C] border border-red-200 hover:bg-red-100 text-[11px] font-bold cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" aria-hidden="true" />
+                          <span>Excluir</span>
+                        </button>
+                      )}
                   </div>
+
+                  {confirmDeleteEmail === u.email && (
+                    <div className="w-full mt-2 p-2.5 rounded-xl bg-red-50 border border-red-300 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-red-900">
+                        Excluir definitivamente{' '}
+                        <span className="underline">{u.name || u.email}</span>? Essa ação remove o
+                        usuário da Whitelist.
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteEmail(null)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleDeleteUserPermanently(u)}
+                          className="px-2.5 py-1 rounded-lg bg-[#B91C1C] hover:bg-red-800 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          Confirmar Exclusão
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

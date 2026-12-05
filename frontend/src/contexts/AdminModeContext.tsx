@@ -48,8 +48,14 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const canManageApprovals = isMaster || isRegionalDirector || isStoreManager;
   const canSwitchStore = isMaster || isRegionalDirector;
 
-  const hasCiAccess = Boolean(profile?.groupId);
-  const hasGroupAccess = Boolean(profile?.hasGroupAccess && profile?.groupId);
+  const hasDefaultGglView =
+    profile?.jobTitle === 'Diretor Regional' ||
+    profile?.jobTitle === 'Gerente' ||
+    profile?.jobTitle === 'Supervisor';
+  const hasGroupAccess = Boolean(
+    profile?.groupId && (profile?.hasGroupAccess || hasDefaultGglView || isMaster || profile?.role === 'admin')
+  );
+  const hasCiAccess = hasGroupAccess;
   const hasStoreAccess = Boolean(profile?.storeCode) || canSwitchStore;
 
   useEffect(() => {
