@@ -29,6 +29,7 @@ export interface TaskFormDraft {
   dueDateIso: string;
   priority: TaskPriority;
   forceRead: boolean;
+  isPerennial?: boolean;
   reminderOffsetsMin: number[];
   attachments: AttachmentMeta[];
 }
@@ -60,6 +61,7 @@ export function displayTaskToDraft(task: DisplayTask): TaskFormDraft {
     dueDateIso: task.baseDueDate.toISOString(),
     priority: task.priority,
     forceRead: task.forceRead,
+    isPerennial: Boolean(task.isPerennial),
     reminderOffsetsMin: task.reminders.length > 0 ? [-60, 0] : [],
     attachments: task.attachments || [],
   };
@@ -91,6 +93,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const [dueLocal, setDueLocal] = useState<string>(isoToDateTimeLocal(new Date().toISOString()));
   const [priority, setPriority] = useState<TaskPriority>('media');
   const [forceRead, setForceRead] = useState<boolean>(false);
+  const [isPerennial, setIsPerennial] = useState<boolean>(false);
   const [reminderOffsets, setReminderOffsets] = useState<number[]>([]);
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
 
@@ -121,6 +124,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       setForceRead(
         canDemandForceReadAndInsistentReminders ? Boolean(initialDraft.forceRead) : false
       );
+      setIsPerennial(Boolean(initialDraft.isPerennial));
       setReminderOffsets(
         canDemandForceReadAndInsistentReminders ? initialDraft.reminderOffsetsMin || [] : []
       );
@@ -198,7 +202,9 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         title: title.trim(),
         description: description.trim(),
         icon,
-        dueDateIso: Number.isNaN(parsedDue.getTime())
+        dueDateIso: isPerennial
+          ? new Date().toISOString()
+          : Number.isNaN(parsedDue.getTime())
           ? new Date().toISOString()
           : parsedDue.toISOString(),
         priority,
@@ -207,7 +213,9 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           canDemandForceReadAndInsistentReminders
             ? forceRead
             : false,
+        isPerennial,
         reminderOffsetsMin:
+          !isPerennial &&
           (targetTab === 'ci' || targetTab === 'group' || targetTab === 'store') &&
           canDemandForceReadAndInsistentReminders
             ? reminderOffsets
@@ -391,20 +399,41 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           />
         </div>
 
-        {/* Prazo e Prioridade proporcionais para exibir 100% da data/hora sem corte */}
+        {/* Prazo (Atraso após) + Flag Perene e Prioridade */}
         <div className="grid grid-cols-12 gap-2">
           <div className="col-span-7">
-            <label htmlFor="task-due" className="block text-xs font-bold text-slate-700 mb-1">
-              Data e Horário *
-            </label>
-            <input
-              id="task-due"
-              type="datetime-local"
-              required
-              value={dueLocal}
-              onChange={(e) => setDueLocal(e.target.value)}
-              className="w-full px-2 py-1.5 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-[#0044CC]"
-            />
+            <div className="flex items-center justify-between gap-1 mb-1">
+              <label htmlFor="task-due" className="text-[11px] sm:text-xs font-bold text-slate-700 truncate">
+                {isPerennial ? 'Perene (Sem prazo)' : 'Prazo (Atraso após) *'}
+              </label>
+              <label
+                htmlFor="task-perennial"
+                className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#003399] cursor-pointer shrink-0"
+              >
+                <input
+                  id="task-perennial"
+                  type="checkbox"
+                  checked={isPerennial}
+                  onChange={(e) => setIsPerennial(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-[#003399]"
+                />
+                <span>Perene</span>
+              </label>
+            </div>
+            {isPerennial ? (
+              <div className="w-full px-2.5 py-1.5 rounded-xl border border-blue-200 bg-blue-50 text-[11px] font-bold text-[#003399] truncate">
+                Fixa por tempo indeterminado
+              </div>
+            ) : (
+              <input
+                id="task-due"
+                type="datetime-local"
+                required
+                value={dueLocal}
+                onChange={(e) => setDueLocal(e.target.value)}
+                className="w-full px-2 py-1.5 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-[#0044CC]"
+              />
+            )}
           </div>
 
           <div className="col-span-5">

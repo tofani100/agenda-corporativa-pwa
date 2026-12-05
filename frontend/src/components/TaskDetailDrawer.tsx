@@ -219,9 +219,10 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     }
   };
 
-  const isDone = task?.status === 'done';
+  const isPerennial = Boolean(task?.isPerennial);
+  const isDone = !isPerennial && task?.status === 'done';
   const isOverdue = Boolean(
-    task && !isDone && task.effectiveDueDate.getTime() < Date.now()
+    task && !isDone && !isPerennial && task.effectiveDueDate.getTime() < Date.now()
   );
   const needsForceRead = Boolean(task?.forceRead && !task?.readAt);
   const isSharedTask = task?.source === 'ci' || task?.source === 'group' || task?.source === 'store';
@@ -358,21 +359,31 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
             <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#F4F6F9] border border-slate-200/70 text-xs">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="text-slate-500 font-medium">Prazo:</span>
-                <span className="font-extrabold text-slate-900 whitespace-nowrap">
-                  {new Intl.DateTimeFormat('pt-BR', {
-                    dateStyle: 'short',
-                    timeStyle: 'short',
-                  }).format(task.effectiveDueDate)}
-                </span>
-                {task.isOverridden && (
-                  <span className="text-[10px] font-bold text-[#EA580C] truncate">
-                    (Só p/ você)
+                {isPerennial ? (
+                  <span className="font-extrabold text-[#003399] truncate">
+                    Indeterminado (Perene)
                   </span>
+                ) : (
+                  <>
+                    <span className="font-extrabold text-slate-900 whitespace-nowrap">
+                      {new Intl.DateTimeFormat('pt-BR', {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      }).format(task.effectiveDueDate)}
+                    </span>
+                    {task.isOverridden && (
+                      <span className="text-[10px] font-bold text-[#EA580C] truncate">
+                        (Só p/ você)
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
               <span
                 className={`px-2 py-0.5 rounded-full font-extrabold uppercase text-[10px] shrink-0 ${
-                  isDone
+                  isPerennial
+                    ? 'bg-blue-100 text-[#003399]'
+                    : isDone
                     ? 'bg-green-100 text-[#16A34A]'
                     : isOverdue
                     ? 'bg-[#DC2626] text-white'
@@ -381,7 +392,9 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     : 'bg-slate-200 text-[#64748B]'
                 }`}
               >
-                {isDone
+                {isPerennial
+                  ? 'Perene'
+                  : isDone
                   ? 'Concluída'
                   : isOverdue
                   ? 'Atrasada'
@@ -620,7 +633,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
           <div className="w-full max-w-full px-2 py-2 bg-[#F4F6F9] border-t border-slate-200 shrink-0 safe-bottom overflow-hidden">
             <div
               className={`grid ${
-                isGroupGlobalContext ? 'grid-cols-2' : 'grid-cols-4'
+                isGroupGlobalContext || isPerennial ? 'grid-cols-2' : 'grid-cols-4'
               } gap-1.5 w-full`}
             >
               <form method="dialog" className="min-w-0">
@@ -645,7 +658,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 <span className="truncate">Hoje</span>
               </button>
 
-              {!isGroupGlobalContext && (
+              {!isGroupGlobalContext && !isPerennial && (
                 <>
                   <button
                     type="button"

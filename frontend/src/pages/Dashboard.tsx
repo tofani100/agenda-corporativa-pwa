@@ -71,6 +71,9 @@ function startOfCalendarDay(d: Date): number {
 }
 
 function isTaskVisibleOnDate(task: DisplayTask, targetDate: Date): boolean {
+  if (task.isPerennial) {
+    return true;
+  }
   if (isSameCalendarDay(task.effectiveDueDate, targetDate)) {
     return true;
   }
@@ -220,6 +223,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           dueDate: d.dueDate?.toDate ? d.dueDate.toDate() : new Date(),
           priority: d.priority || 'media',
           forceRead: Boolean(d.forceRead),
+          isPerennial: Boolean(d.isPerennial),
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
             : [],
@@ -260,6 +264,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           dueDate: d.dueDate?.toDate ? d.dueDate.toDate() : new Date(),
           priority: d.priority || 'media',
           forceRead: Boolean(d.forceRead),
+          isPerennial: Boolean(d.isPerennial),
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
             : [],
@@ -302,6 +307,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           dueDate: d.dueDate?.toDate ? d.dueDate.toDate() : new Date(),
           priority: d.priority || 'media',
           forceRead: Boolean(d.forceRead),
+          isPerennial: Boolean(d.isPerennial),
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
             : [],
@@ -361,6 +367,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           customDueDate: d.customDueDate?.toDate ? d.customDueDate.toDate() : null,
           priority: d.priority || 'media',
           status: d.status || 'pending',
+          isPerennial: Boolean(d.isPerennial),
           attachments: Array.isArray(d.attachments) ? d.attachments : [],
           completedAt: d.completedAt?.toDate ? d.completedAt.toDate() : null,
           createdAt: d.createdAt?.toDate ? d.createdAt.toDate() : new Date(),
@@ -387,6 +394,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         priority: gt.priority,
         status: ov?.status || 'pending',
         forceRead: gt.forceRead,
+        isPerennial: Boolean(gt.isPerennial),
         readAt: ov?.readAt || null,
         completedAt: ov?.completedAt || null,
         reminders: gt.reminders,
@@ -416,6 +424,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         priority: st.priority,
         status: ov?.status || 'pending',
         forceRead: st.forceRead,
+        isPerennial: Boolean(st.isPerennial),
         readAt: ov?.readAt || null,
         completedAt: ov?.completedAt || null,
         reminders: st.reminders,
@@ -439,6 +448,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       priority: it.priority,
       status: it.status,
       forceRead: false,
+      isPerennial: Boolean(it.isPerennial),
       readAt: null,
       completedAt: it.completedAt || null,
       reminders: [],
@@ -463,6 +473,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         priority: ct.priority,
         status: ov?.status || 'pending',
         forceRead: ct.forceRead,
+        isPerennial: Boolean(ct.isPerennial),
         readAt: ov?.readAt || null,
         completedAt: ov?.completedAt || null,
         reminders: ct.reminders,
@@ -737,6 +748,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           dueDate: dueTs,
           priority: draft.priority,
           forceRead: draft.forceRead,
+          isPerennial: Boolean(draft.isPerennial),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           updatedAt: serverTimestamp(),
@@ -750,6 +762,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           dueDate: dueTs,
           priority: draft.priority,
           forceRead: draft.forceRead,
+          isPerennial: Boolean(draft.isPerennial),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           createdBy: profile.uid,
@@ -772,6 +785,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           dueDate: dueTs,
           priority: draft.priority,
           forceRead: draft.forceRead,
+          isPerennial: Boolean(draft.isPerennial),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           updatedAt: serverTimestamp(),
@@ -785,6 +799,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           dueDate: dueTs,
           priority: draft.priority,
           forceRead: draft.forceRead,
+          isPerennial: Boolean(draft.isPerennial),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           createdBy: profile.uid,
@@ -807,6 +822,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           dueDate: dueTs,
           priority: draft.priority,
           forceRead: draft.forceRead,
+          isPerennial: Boolean(draft.isPerennial),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           updatedAt: serverTimestamp(),
@@ -822,6 +838,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           dueDate: dueTs,
           priority: draft.priority,
           forceRead: draft.forceRead,
+          isPerennial: Boolean(draft.isPerennial),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           createdBy: profile.uid,
@@ -842,6 +859,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         icon: draft.icon,
         dueDate: dueTs,
         priority: draft.priority,
+        isPerennial: Boolean(draft.isPerennial),
         attachments: draft.attachments,
         updatedAt: serverTimestamp(),
       });
@@ -855,6 +873,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         dueDate: dueTs,
         priority: draft.priority,
         status: 'pending',
+        isPerennial: Boolean(draft.isPerennial),
         attachments: draft.attachments,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),

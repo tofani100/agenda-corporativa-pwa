@@ -6,6 +6,7 @@ import {
   AlertCircle,
   Eye,
   RotateCcw,
+  Pin,
 } from 'lucide-react';
 import { DisplayTask } from '../types';
 import { DynamicTaskIcon } from '../utils/lucideIconMap';
@@ -25,9 +26,10 @@ export const TaskRow: React.FC<TaskRowProps> = ({
   const { isAdminMode } = useAdminMode();
 
   const now = new Date();
-  const isDone = task.status === 'done';
-  const isOverdue = !isDone && task.effectiveDueDate.getTime() < now.getTime();
-  const isRescheduled = task.status === 'rescheduled';
+  const isPerennial = Boolean(task.isPerennial);
+  const isDone = !isPerennial && task.status === 'done';
+  const isOverdue = !isDone && !isPerennial && task.effectiveDueDate.getTime() < now.getTime();
+  const isRescheduled = !isPerennial && task.status === 'rescheduled';
   const needsForceRead = task.forceRead && !task.readAt;
   const hasAttachments = task.attachments && task.attachments.length > 0;
 
@@ -68,29 +70,38 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           : 'border-slate-200 hover:border-[#0044CC]/50 shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
       }`}
     >
-      {/* 1. [Checkbox compacto para liberar mais espaço ao texto] */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          if (needsForceRead && !isDone) {
-            // Se exigir "Li e estou ciente" antes, abre a gaveta para confirmar leitura
-            onSelectTask(task);
-            return;
-          }
-          onToggleDone(task);
-        }}
-        aria-label={isDone ? `Reabrir tarefa ${task.title}` : `Concluir tarefa ${task.title}`}
-        className={`w-4 h-4 rounded-sm border-2 flex items-center justify-center shrink-0 transition cursor-pointer ${
-          isDone
-            ? 'bg-[#16A34A] border-[#16A34A] text-white'
-            : isGlobalAdminRow
-            ? 'border-red-400 hover:border-[#B91C1C] bg-red-50/50'
-            : 'border-slate-300 hover:border-[#003399] bg-white'
-        }`}
-      >
-        {isDone && <Check className="w-2.5 h-2.5 stroke-[3.5]" aria-hidden="true" />}
-      </button>
+      {/* 1. [Checkbox compacto ou Pin fixo para tarefas Perenes] */}
+      {isPerennial ? (
+        <span
+          title="Informação perene (fixa por tempo indeterminado)"
+          className="w-4 h-4 flex items-center justify-center shrink-0 text-[#003399]"
+        >
+          <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+        </span>
+      ) : (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (needsForceRead && !isDone) {
+              // Se exigir "Li e estou ciente" antes, abre a gaveta para confirmar leitura
+              onSelectTask(task);
+              return;
+            }
+            onToggleDone(task);
+          }}
+          aria-label={isDone ? `Reabrir tarefa ${task.title}` : `Concluir tarefa ${task.title}`}
+          className={`w-4 h-4 rounded-sm border-2 flex items-center justify-center shrink-0 transition cursor-pointer ${
+            isDone
+              ? 'bg-[#16A34A] border-[#16A34A] text-white'
+              : isGlobalAdminRow
+              ? 'border-red-400 hover:border-[#B91C1C] bg-red-50/50'
+              : 'border-slate-300 hover:border-[#003399] bg-white'
+          }`}
+        >
+          {isDone && <Check className="w-2.5 h-2.5 stroke-[3.5]" aria-hidden="true" />}
+        </button>
+      )}
 
       {/* 2. [Ícone da Atividade / Anexo] */}
       <div
@@ -126,18 +137,29 @@ export const TaskRow: React.FC<TaskRowProps> = ({
         </p>
       </div>
 
-      {/* 4. [Horário / Prazo] — oculto no mobile para dar mais espaço ao texto */}
-      <div className={`hidden sm:flex items-center gap-1 text-xs font-semibold shrink-0 ${statusColor}`}>
-        {isRescheduled ? (
-          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-        ) : (
-          <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-        )}
-        <span>{timeFormatted}</span>
-      </div>
+      {/* 4. [Horário / Prazo] — oculto no mobile e oculto para tarefas Perenes */}
+      {!isPerennial && (
+        <div className={`hidden sm:flex items-center gap-1 text-xs font-semibold shrink-0 ${statusColor}`}>
+          {isRescheduled ? (
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+          ) : (
+            <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
+          <span>{timeFormatted}</span>
+        </div>
+      )}
 
-      {/* 5. [Indicador de Status / Atrasada / Ciência] */}
+      {/* 5. [Indicador de Status / Perene / Atrasada / Ciência] */}
       <div className="flex items-center gap-1 shrink-0">
+        {isPerennial && (
+          <span
+            title="Informação perene (fixa por tempo indeterminado)"
+            className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-blue-100 text-[#003399] text-[10px] font-extrabold uppercase tracking-tight"
+          >
+            Fixa
+          </span>
+        )}
+
         {isOverdue && (
           <span
             title="Tarefa atrasada"

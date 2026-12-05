@@ -109,6 +109,7 @@ export interface SharedTask {
   dueDate: Date;
   priority: TaskPriority;
   forceRead: boolean;
+  isPerennial?: boolean;
   reminders: Date[];
   attachments: AttachmentMeta[];
   createdBy: string;
@@ -146,6 +147,7 @@ export interface IndividualTask {
   customDueDate?: Date | null;
   priority: TaskPriority;
   status: TaskStatus;
+  isPerennial?: boolean;
   attachments: AttachmentMeta[];
   completedAt?: Date | null;
   createdAt: Date;
@@ -166,6 +168,7 @@ export interface DisplayTask {
   priority: TaskPriority;
   status: TaskStatus;
   forceRead: boolean;
+  isPerennial?: boolean;
   readAt: Date | null;
   completedAt: Date | null;
   reminders: Date[];

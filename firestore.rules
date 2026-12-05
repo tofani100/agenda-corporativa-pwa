@@ -101,6 +101,7 @@ rules_version = '2';
 //      - priority: string (required, 'alta' | 'media' | 'baixa')
 //      - status: string (required, 'pending' | 'done' | 'rescheduled')
 //      - forceRead: bool (optional)
+//      - isPerennial: bool (optional)
 //      - reminders: list (optional, <= 10 items)
 //      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
 //      - completedAt: timestamp | null (optional)
@@ -118,6 +119,7 @@ rules_version = '2';
 //      - dueDate: timestamp (required)
 //      - priority: string (required, 'alta' | 'media' | 'baixa')
 //      - forceRead: bool (optional; only Admin/Master may set true)
+//      - isPerennial: bool (optional)
 //      - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
 //      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
 //      - createdBy: string (required, must match request.auth.uid on create, immutable)
@@ -138,6 +140,7 @@ rules_version = '2';
 //      - dueDate: timestamp (required)
 //      - priority: string (required, 'alta' | 'media' | 'baixa')
 //      - forceRead: bool (optional; only Admin/Master may set true)
+//      - isPerennial: bool (optional)
 //      - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
 //      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
 //      - createdBy: string (required, must match request.auth.uid on create, immutable)
@@ -176,6 +179,7 @@ rules_version = '2';
 //       - dueDate: timestamp (required)
 //       - priority: string (required, 'alta' | 'media' | 'baixa')
 //       - forceRead: bool (optional; only Admin/Master may set true)
+//       - isPerennial: bool (optional)
 //       - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
 //       - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
 //       - createdBy: string (required, must match request.auth.uid on create, immutable)
@@ -607,7 +611,7 @@ service cloud.firestore {
       return hasRequiredFields(data, ['title', 'dueDate', 'priority', 'status'])
         && hasOnlyAllowedFields(data, [
           'title', 'description', 'icon', 'dueDate', 'customDueDate',
-          'priority', 'status', 'forceRead', 'reminders', 'attachments',
+          'priority', 'status', 'forceRead', 'isPerennial', 'reminders', 'attachments',
           'completedAt', 'createdAt', 'updatedAt', 'uid', 'createdBy'
         ])
         && uidUnchanged(data, uid)
@@ -620,6 +624,7 @@ service cloud.firestore {
         && data.priority in ['alta', 'media', 'baixa']
         && data.status in ['pending', 'done', 'rescheduled']
         && (!('forceRead' in data) || data.forceRead is bool)
+        && (!('isPerennial' in data) || data.isPerennial is bool)
         && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
         && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
         && isOptionalTimestamp(data, 'completedAt')
@@ -631,7 +636,7 @@ service cloud.firestore {
       return hasRequiredFields(data, ['groupId', 'title', 'dueDate', 'priority', 'createdBy'])
         && hasOnlyAllowedFields(data, [
           'groupId', 'title', 'description', 'icon', 'dueDate',
-          'priority', 'forceRead', 'reminders', 'attachments',
+          'priority', 'forceRead', 'isPerennial', 'reminders', 'attachments',
           'createdBy', 'createdByName', 'authorName', 'userName',
           'createdByEmail', 'userEmail', 'createdAt', 'updatedAt'
         ])
@@ -642,6 +647,7 @@ service cloud.firestore {
         && data.dueDate is timestamp
         && data.priority in ['alta', 'media', 'baixa']
         && (!('forceRead' in data) || data.forceRead is bool)
+        && (!('isPerennial' in data) || data.isPerennial is bool)
         && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
         && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
@@ -689,7 +695,7 @@ service cloud.firestore {
       return hasRequiredFields(data, ['storeCode', 'title', 'dueDate', 'priority', 'createdBy', 'createdAt'])
         && hasOnlyAllowedFields(data, [
           'storeCode', 'storeName', 'groupId', 'title', 'description', 'icon', 'dueDate',
-          'priority', 'forceRead', 'reminders', 'attachments',
+          'priority', 'forceRead', 'isPerennial', 'reminders', 'attachments',
           'createdBy', 'createdByName', 'authorName', 'userName',
           'createdByEmail', 'userEmail', 'createdAt', 'updatedAt'
         ])
@@ -702,6 +708,7 @@ service cloud.firestore {
         && data.dueDate is timestamp
         && data.priority in ['alta', 'media', 'baixa']
         && (!('forceRead' in data) || data.forceRead is bool)
+        && (!('isPerennial' in data) || data.isPerennial is bool)
         && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
         && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
