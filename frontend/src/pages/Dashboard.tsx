@@ -101,6 +101,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [pushStatus, setPushStatus] = useState<WebPushStatus>(() => getWebPushStatus());
   const [pushBannerDismissed, setPushBannerDismissed] = useState<boolean>(false);
   const [pushBannerMsg, setPushBannerMsg] = useState<string | null>(null);
+  const [activatingPush, setActivatingPush] = useState<boolean>(false);
   const {
     isAdminMode,
     isMaster,
@@ -1048,18 +1049,30 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 {pushStatus === 'default' && (
                   <button
                     type="button"
+                    disabled={activatingPush}
                     onClick={async () => {
-                      const res = await enableNotifications();
-                      if (res.ok) {
-                        setPushStatus('granted');
-                        setPushBannerDismissed(true);
-                      } else if (res.message) {
-                        setPushBannerMsg(res.message);
+                      setActivatingPush(true);
+                      setPushBannerMsg('Ativando notificações...');
+                      try {
+                        const res = await enableNotifications();
+                        if (res.ok) {
+                          setPushStatus('granted');
+                          setPushBannerMsg('Notificações ativadas com sucesso!');
+                          setTimeout(() => setPushBannerDismissed(true), 2000);
+                        } else {
+                          setPushBannerMsg(
+                            res.message || 'Não foi possível ativar. Verifique as permissões do navegador.'
+                          );
+                        }
+                      } catch (err: any) {
+                        setPushBannerMsg(err?.message || 'Erro ao ativar notificações.');
+                      } finally {
+                        setActivatingPush(false);
                       }
                     }}
-                    className="px-2.5 py-0.5 rounded-md bg-[#003399] text-white text-[11px] font-extrabold cursor-pointer"
+                    className="px-2.5 py-0.5 rounded-md bg-[#003399] text-white text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
                   >
-                    Ativar
+                    {activatingPush ? 'Ativando...' : 'Ativar'}
                   </button>
                 )}
                 <button

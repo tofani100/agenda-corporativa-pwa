@@ -148,13 +148,39 @@ export async function subscribeUserToWebPush(
   }
 
   try {
-    const registration = await navigator.serviceWorker.ready;
-    let subscription = await registration.pushManager.getSubscription();
+    let registration = await navigator.serviceWorker.getRegistration('/');
+    if (!registration) {
+      registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    }
+    const readyReg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<ServiceWorkerRegistration>((resolve) =>
+        setTimeout(() => resolve(registration!), 5000)
+      ),
+    ]);
+
+    const appServerKey = urlBase64ToUint8Array(vapidKey);
+    let subscription = await readyReg.pushManager.getSubscription();
+
+    // Se existir assinatura antiga (ex: chave FCM anterior), tenta renovar com a chave VAPID atual
+    if (subscription) {
+      const existingKey = subscription.options?.applicationServerKey;
+      if (existingKey) {
+        const existingBytes = new Uint8Array(existingKey);
+        const sameKey =
+          existingBytes.length === appServerKey.length &&
+          existingBytes.every((b, idx) => b === appServerKey[idx]);
+        if (!sameKey) {
+          await subscription.unsubscribe().catch(() => {});
+          subscription = null;
+        }
+      }
+    }
 
     if (!subscription) {
-      subscription = await registration.pushManager.subscribe({
+      subscription = await readyReg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        applicationServerKey: appServerKey,
       });
     }
 
