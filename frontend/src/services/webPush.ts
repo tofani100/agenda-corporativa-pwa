@@ -80,11 +80,20 @@ function serializeSubscription(sub: PushSubscription): StoredWebPushSub | null {
   return { endpoint, p256dh, auth: authKey };
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error(`Tempo esgotado em: ${label}`)), ms)
+    ),
+  ]);
+}
+
 async function persistSubscriptionToUser(uid: string, subObj: StoredWebPushSub): Promise<void> {
   const userRef = doc(db, 'users', uid);
   let currentSubs: StoredWebPushSub[] = [];
   try {
-    const snap = await getDoc(userRef);
+    const snap = await withTimeout(getDoc(userRef), 3000, 'leitura de perfil');
     if (snap.exists() && Array.isArray(snap.data().webPushSubs)) {
       currentSubs = snap.data().webPushSubs.filter(
         (s: any) => s && typeof s.endpoint === 'string' && s.endpoint !== subObj.endpoint
@@ -94,7 +103,7 @@ async function persistSubscriptionToUser(uid: string, subObj: StoredWebPushSub):
     // Segue apenas com a nova assinatura
   }
   const updatedSubs = [subObj, ...currentSubs].slice(0, 5);
-  await setDoc(
+  const writePromise = setDoc(
     userRef,
     {
       webPushSubs: updatedSubs,
@@ -102,6 +111,9 @@ async function persistSubscriptionToUser(uid: string, subObj: StoredWebPushSub):
     },
     { merge: true }
   );
+  // Com cache persistente do Firestore (PWA), aguarda até 2.5s pelo ACK e conclui otimisticamente
+  await Promise.race([writePromise, new Promise((r) => setTimeout(r, 2500))]);
+  writePromise.catch((err) => console.warn('[WebPush Save Sync]:', err));
 }
 
 /**
@@ -128,10 +140,19 @@ export async function subscribeUserToWebPush(
     };
   }
 
-  const permission =
-    Notification.permission === 'granted'
-      ? 'granted'
-      : await Notification.requestPermission();
+  let permission: NotificationPermission;
+  try {
+    permission =
+      Notification.permission === 'granted'
+        ? 'granted'
+        : await withTimeout(Notification.requestPermission(), 15000, 'permissão do navegador');
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: 'default',
+      message: err?.message || 'Não houve resposta da permissão de notificações.',
+    };
+  }
 
   if (permission !== 'granted') {
     return {
@@ -178,10 +199,14 @@ export async function subscribeUserToWebPush(
     }
 
     if (!subscription) {
-      subscription = await readyReg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: appServerKey,
-      });
+      subscription = await withTimeout(
+        readyReg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey,
+        }),
+        10000,
+        'inscrição Push do navegador'
+      );
     }
 
     const serialized = serializeSubscription(subscription);
