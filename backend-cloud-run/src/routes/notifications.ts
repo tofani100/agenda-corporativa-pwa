@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { createRequire } from 'node:module';
 import type WebPushType from 'web-push';
+import admin from 'firebase-admin';
 import { AuthenticatedRequest, requireFirebaseAuth } from '../middleware/auth.js';
 
 const require = createRequire(import.meta.url);
@@ -11,6 +12,13 @@ export const notificationsRouter = Router();
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
 const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:tofani100@gmail.com';
+const CRON_SECRET = process.env.CRON_SECRET || '';
+const MONITORED_PROJECTS = (
+  process.env.ALLOWED_FIREBASE_PROJECTS || 'agenda-pernam-prod,agenda-pernam-dev'
+)
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 
 let vapidConfigured = false;
 if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
@@ -21,6 +29,13 @@ if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
   } catch (err: any) {
     console.error('[WebPush] Erro ao configurar VAPID:', err?.message);
   }
+}
+
+function getFirestoreForProject(projectId: string): admin.firestore.Firestore {
+  const appName = `fs-${projectId}`;
+  const existing = admin.apps.find((a) => a?.name === appName);
+  const app = existing || admin.initializeApp({ projectId }, appName);
+  return admin.firestore(app);
 }
 
 interface IncomingSubscription {
@@ -49,9 +64,86 @@ function normalizeSubscription(raw: IncomingSubscription): WebPushType.PushSubsc
   };
 }
 
+async function sendWebPushBatch(
+  subs: WebPushType.PushSubscription[],
+  payloadObj: {
+    title: string;
+    body: string;
+    taskId?: string;
+    tab?: string;
+    forceRead?: boolean;
+    triggerLabel?: string;
+    url?: string;
+    badgeCount?: number;
+  }
+): Promise<{ sentCount: number; failureCount: number; expiredEndpoints: string[] }> {
+  const seen = new Set<string>();
+  const uniqueSubs: WebPushType.PushSubscription[] = [];
+  for (const s of subs) {
+    if (!seen.has(s.endpoint)) {
+      seen.add(s.endpoint);
+      uniqueSubs.push(s);
+      if (uniqueSubs.length >= 500) break;
+    }
+  }
+
+  if (uniqueSubs.length === 0) {
+    return { sentCount: 0, failureCount: 0, expiredEndpoints: [] };
+  }
+
+  const targetUrl =
+    typeof payloadObj.url === 'string' && payloadObj.url.startsWith('/')
+      ? payloadObj.url
+      : payloadObj.taskId
+      ? `/?task=${encodeURIComponent(String(payloadObj.taskId))}${
+          payloadObj.tab ? `&tab=${encodeURIComponent(String(payloadObj.tab))}` : ''
+        }`
+      : '/';
+
+  const payloadJson = JSON.stringify({
+    notification: {
+      title: String(payloadObj.title || 'Agenda Pernambucanas').slice(0, 120),
+      body: String(payloadObj.body || 'Você possui uma tarefa pendente de atenção.').slice(0, 240),
+    },
+    data: {
+      taskId: String(payloadObj.taskId || ''),
+      tab: String(payloadObj.tab || ''),
+      forceRead: payloadObj.forceRead ? 'true' : 'false',
+      triggerLabel: String(payloadObj.triggerLabel || 'instant'),
+      url: targetUrl,
+      badgeCount: typeof payloadObj.badgeCount === 'number' ? payloadObj.badgeCount : undefined,
+    },
+  });
+
+  const expiredEndpoints: string[] = [];
+  let sentCount = 0;
+  let failureCount = 0;
+
+  await Promise.all(
+    uniqueSubs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(sub, payloadJson, {
+          TTL: 60 * 60 * 12,
+          urgency: payloadObj.forceRead ? 'high' : 'normal',
+        });
+        sentCount++;
+      } catch (err: any) {
+        failureCount++;
+        const status = err?.statusCode;
+        if (status === 404 || status === 410) {
+          expiredEndpoints.push(sub.endpoint);
+        } else {
+          console.warn('[WebPush Send Error]:', status, err?.body || err?.message);
+        }
+      }
+    })
+  );
+
+  return { sentCount, failureCount, expiredEndpoints };
+}
+
 /**
  * GET /api/notifications/vapid-public-key
- * Retorna a chave pública VAPID para inscrição Web Push do navegador.
  */
 notificationsRouter.get('/vapid-public-key', (_req, res) => {
   res.json({
@@ -62,8 +154,7 @@ notificationsRouter.get('/vapid-public-key', (_req, res) => {
 
 /**
  * POST /api/notifications/dispatch
- * Dispara notificações Web Push reais (W3C Push + VAPID) para dispositivos inscritos
- * (Android PWA, iOS 16.4+ PWA na Tela de Início e PC Chrome/Edge/Firefox — mesmo com o app fechado).
+ * Disparo imediato autenticado (ex: nova tarefa criada ou botão "Lembrete Push").
  */
 notificationsRouter.post(
   '/dispatch',
@@ -101,89 +192,30 @@ notificationsRouter.post(
       return;
     }
 
-    // Deduplica por endpoint e limita a 500 dispositivos por disparo
-    const seen = new Set<string>();
     const validSubs: WebPushType.PushSubscription[] = [];
     for (const raw of subscriptions) {
       const normalized = normalizeSubscription(raw);
-      if (normalized && !seen.has(normalized.endpoint)) {
-        seen.add(normalized.endpoint);
-        validSubs.push(normalized);
-        if (validSubs.length >= 500) break;
-      }
+      if (normalized) validSubs.push(normalized);
     }
 
-    if (validSubs.length === 0) {
-      res.json({
-        success: true,
-        sentCount: 0,
-        failureCount: 0,
-        expiredEndpoints: [],
-        message: 'Nenhuma assinatura Web Push válida encontrada.',
-      });
-      return;
-    }
-
-    const targetUrl =
-      typeof url === 'string' && url.startsWith('/')
-        ? url
-        : taskId
-        ? `/?task=${encodeURIComponent(String(taskId))}${
-            tab ? `&tab=${encodeURIComponent(String(tab))}` : ''
-          }`
-        : '/';
-
-    const payloadJson = JSON.stringify({
-      notification: {
-        title: String(title || 'Agenda Pernambucanas').slice(0, 120),
-        body: String(body || 'Você possui uma nova atualização na agenda corporativa.').slice(0, 240),
-      },
-      data: {
-        taskId: String(taskId || ''),
-        tab: String(tab || ''),
-        forceRead: forceRead ? 'true' : 'false',
-        triggerLabel: String(triggerLabel || 'instant'),
-        url: targetUrl,
-        badgeCount: typeof badgeCount === 'number' ? badgeCount : undefined,
-      },
+    const result = await sendWebPushBatch(validSubs, {
+      title,
+      body,
+      taskId,
+      tab,
+      forceRead,
+      triggerLabel,
+      url,
+      badgeCount,
     });
 
-    const expiredEndpoints: string[] = [];
-    let sentCount = 0;
-    let failureCount = 0;
-
-    await Promise.all(
-      validSubs.map(async (sub) => {
-        try {
-          await webpush.sendNotification(sub, payloadJson, {
-            TTL: 60 * 60 * 12, // 12 horas de entrega garantida caso o celular esteja sem sinal
-            urgency: forceRead ? 'high' : 'normal',
-          });
-          sentCount++;
-        } catch (err: any) {
-          failureCount++;
-          const status = err?.statusCode;
-          if (status === 404 || status === 410) {
-            expiredEndpoints.push(sub.endpoint);
-          } else {
-            console.warn('[WebPush Send Error]:', status, err?.body || err?.message);
-          }
-        }
-      })
-    );
-
-    res.json({
-      success: true,
-      sentCount,
-      failureCount,
-      expiredEndpoints,
-    });
+    res.json({ success: true, ...result });
   }
 );
 
 /**
  * POST /api/notifications/test
- * Envia uma notificação Web Push real imediata para a assinatura do próprio usuário (validação em 1 toque).
+ * Envia uma notificação Web Push real imediata para a assinatura do próprio usuário.
  */
 notificationsRouter.post(
   '/test',
@@ -201,43 +233,270 @@ notificationsRouter.post(
       return;
     }
 
-    const payloadJson = JSON.stringify({
-      notification: {
-        title: '✅ Alertas Push Ativos • Agenda Pernambucanas',
-        body: 'Perfeito! Você receberá avisos de CI\'s, GGL e Loja mesmo com o app fechado.',
-      },
-      data: {
-        taskId: '',
-        tab: '',
-        forceRead: 'false',
-        triggerLabel: 'self_test',
-        url: '/',
-      },
+    const result = await sendWebPushBatch([sub], {
+      title: '✅ Alertas Push Ativos • Agenda Pernambucanas',
+      body: "Perfeito! Você receberá avisos de CI's, GGL, Loja e Eu mesmo com o app fechado.",
+      triggerLabel: 'self_test',
+      forceRead: true,
+      url: '/',
     });
 
-    try {
-      await webpush.sendNotification(sub, payloadJson, { TTL: 300, urgency: 'high' });
-      res.json({ success: true, sentCount: 1 });
-    } catch (err: any) {
-      const status = err?.statusCode || 500;
-      res.status(status >= 400 && status < 600 ? status : 500).json({
+    if (result.sentCount > 0) {
+      res.json({ success: true, sentCount: result.sentCount });
+    } else {
+      res.status(500).json({
         success: false,
-        error: err?.body || err?.message || 'Falha ao enviar push de teste.',
-        expired: status === 404 || status === 410,
+        error: 'Falha ao entregar push de teste ao navegador.',
+        expired: result.expiredEndpoints.length > 0,
       });
     }
   }
 );
 
+interface CachedUserSubs {
+  uid: string;
+  groupId: string;
+  storeCode: string;
+  subs: WebPushType.PushSubscription[];
+}
+
+async function processScheduledPushesForProject(projectId: string) {
+  const fs = getFirestoreForProject(projectId);
+  const nowMs = Date.now();
+  // Janela de disparo: últimos 5 minutos até +30s à frente (garante entrega exata sem perder nenhum minuto)
+  const triggerWindowStart = nowMs - 5 * 60 * 1000;
+  const triggerWindowEnd = nowMs + 30 * 1000;
+
+  // Janela de busca de dueDate para cobrir: Atraso (+30m), No horário (0m) e 1h antes (-60m)
+  const queryDueStart = admin.firestore.Timestamp.fromMillis(nowMs - 40 * 60 * 1000);
+  const queryDueEnd = admin.firestore.Timestamp.fromMillis(nowMs + 65 * 60 * 1000);
+
+  // 1. Carrega todos os usuários com assinaturas Web Push ativas
+  const usersSnap = await fs.collection('users').get();
+  const usersWithPush: CachedUserSubs[] = [];
+  usersSnap.forEach((uDoc) => {
+    const d = uDoc.data();
+    if (!Array.isArray(d.webPushSubs) || d.webPushSubs.length === 0) return;
+    const subs: WebPushType.PushSubscription[] = [];
+    for (const raw of d.webPushSubs) {
+      const norm = normalizeSubscription(raw);
+      if (norm) subs.push(norm);
+    }
+    if (subs.length > 0) {
+      usersWithPush.push({
+        uid: uDoc.id,
+        groupId: String(d.groupId || ''),
+        storeCode: String(d.storeCode || ''),
+        subs,
+      });
+    }
+  });
+
+  if (usersWithPush.length === 0) {
+    return { projectId, subscribedUsers: 0, notificationsSent: 0, triggersFired: 0 };
+  }
+
+  let notificationsSent = 0;
+  let triggersFired = 0;
+
+  const isUserDoneForTask = async (uid: string, taskId: string): Promise<boolean> => {
+    try {
+      const ov = await fs.doc(`users/${uid}/task_overrides/${taskId}`).get();
+      return ov.exists && ov.data()?.status === 'done';
+    } catch {
+      return false;
+    }
+  };
+
+  const evaluateTaskTriggers = async (params: {
+    scope: 'ci' | 'group' | 'store' | 'individual';
+    taskId: string;
+    title: string;
+    dueMs: number;
+    remindersMs: number[];
+    forceRead: boolean;
+    groupId?: string;
+    storeCode?: string;
+    ownerUid?: string;
+    scopeLabel: string;
+  }) => {
+    const triggers: Array<{ key: string; timeMs: number; prefix: string }> = [
+      { key: 'due', timeMs: params.dueMs, prefix: '⏰ No horário' },
+    ];
+
+    for (const rMs of params.remindersMs) {
+      const diffMin = Math.round((rMs - params.dueMs) / 60000);
+      if (Math.abs(diffMin) < 2) continue; // já coberto pelo trigger 'due'
+      const prefix =
+        diffMin < 0
+          ? `🔔 Em ${Math.abs(diffMin)} min`
+          : `⚠️ Atrasada (+${diffMin}m)`;
+      triggers.push({ key: `rem_${diffMin}`, timeMs: rMs, prefix });
+    }
+
+    for (const trg of triggers) {
+      if (trg.timeMs < triggerWindowStart || trg.timeMs > triggerWindowEnd) continue;
+
+      const minuteBucket = Math.floor(trg.timeMs / 60000);
+      const logId = `${params.scope}_${params.taskId}_${trg.key}_${minuteBucket}`;
+      const logRef = fs.doc(`sent_push_logs/${logId}`);
+      const existingLog = await logRef.get();
+      if (existingLog.exists) continue;
+
+      // Seleciona destinatários que pertencem ao escopo e ainda não concluíram
+      const candidateUsers = usersWithPush.filter((u) => {
+        if (params.scope === 'individual') return u.uid === params.ownerUid;
+        if (params.scope === 'store') return Boolean(params.storeCode && u.storeCode === params.storeCode);
+        return Boolean(params.groupId && u.groupId === params.groupId);
+      });
+
+      const targetSubs: WebPushType.PushSubscription[] = [];
+      for (const u of candidateUsers) {
+        if (params.scope !== 'individual') {
+          const done = await isUserDoneForTask(u.uid, params.taskId);
+          if (done) continue;
+        }
+        targetSubs.push(...u.subs);
+      }
+
+      if (targetSubs.length === 0) continue;
+
+      const res = await sendWebPushBatch(targetSubs, {
+        title: `${trg.prefix} • ${params.scopeLabel}`,
+        body: params.title,
+        taskId: params.taskId,
+        tab: params.scope,
+        forceRead: params.forceRead || trg.key === 'due',
+        triggerLabel: `scheduled_${trg.key}`,
+      });
+
+      await logRef.set({
+        projectId,
+        scope: params.scope,
+        taskId: params.taskId,
+        triggerKey: trg.key,
+        sentCount: res.sentCount,
+        failureCount: res.failureCount,
+        sentAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      notificationsSent += res.sentCount;
+      triggersFired++;
+    }
+  };
+
+  // 2. Verifica coleções compartilhadas: ci_tasks, group_tasks, store_tasks
+  const sharedDefs: Array<{ col: string; scope: 'ci' | 'group' | 'store' }> = [
+    { col: 'ci_tasks', scope: 'ci' },
+    { col: 'group_tasks', scope: 'group' },
+    { col: 'store_tasks', scope: 'store' },
+  ];
+
+  for (const def of sharedDefs) {
+    const snap = await fs
+      .collection(def.col)
+      .where('dueDate', '>=', queryDueStart)
+      .where('dueDate', '<=', queryDueEnd)
+      .get();
+
+    for (const tDoc of snap.docs) {
+      const d = tDoc.data();
+      if (d.isPerennial === true) continue;
+      const dueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
+      if (!dueMs) continue;
+      const remindersMs = Array.isArray(d.reminders)
+        ? d.reminders
+            .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
+            .filter((ms: number) => ms > 0)
+        : [];
+      const scopeLabel =
+        def.scope === 'store'
+          ? `Loja ${d.storeCode || ''}`.trim()
+          : def.scope === 'ci'
+          ? `CI • ${d.groupId || 'GGL'}`
+          : String(d.groupId || 'GGL');
+
+      await evaluateTaskTriggers({
+        scope: def.scope,
+        taskId: tDoc.id,
+        title: String(d.title || 'Tarefa agendada'),
+        dueMs,
+        remindersMs,
+        forceRead: Boolean(d.forceRead),
+        groupId: String(d.groupId || ''),
+        storeCode: String(d.storeCode || ''),
+        scopeLabel,
+      });
+    }
+  }
+
+  // 3. Verifica tarefas individuais (Eu) dos usuários com Push ativo
+  for (const u of usersWithPush) {
+    const indSnap = await fs
+      .collection(`users/${u.uid}/individual_tasks`)
+      .where('dueDate', '>=', queryDueStart)
+      .where('dueDate', '<=', queryDueEnd)
+      .get();
+
+    for (const tDoc of indSnap.docs) {
+      const d = tDoc.data();
+      if (d.isPerennial === true || d.status === 'done') continue;
+      const dueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
+      if (!dueMs) continue;
+
+      await evaluateTaskTriggers({
+        scope: 'individual',
+        taskId: tDoc.id,
+        title: String(d.title || 'Lembrete pessoal'),
+        dueMs,
+        remindersMs: [],
+        forceRead: false,
+        ownerUid: u.uid,
+        scopeLabel: 'Minha Agenda (Eu)',
+      });
+    }
+  }
+
+  return {
+    projectId,
+    subscribedUsers: usersWithPush.length,
+    triggersFired,
+    notificationsSent,
+  };
+}
+
 /**
  * POST /api/notifications/cron-check
- * Endpoint preparado para Google Cloud Scheduler disparar lembretes agendados.
+ * Chamado a cada 1 minuto pelo Google Cloud Scheduler para disparar notificações agendadas.
  */
-notificationsRouter.post('/cron-check', async (_req, res) => {
+notificationsRouter.post('/cron-check', async (req, res) => {
+  if (CRON_SECRET) {
+    const provided = String(req.headers['x-cron-secret'] || '');
+    if (provided !== CRON_SECRET) {
+      res.status(401).json({ success: false, error: 'Unauthorized cron caller' });
+      return;
+    }
+  }
+
+  if (!vapidConfigured) {
+    res.status(503).json({ success: false, error: 'VAPID não configurado' });
+    return;
+  }
+
+  const results: any[] = [];
+  for (const proj of MONITORED_PROJECTS) {
+    try {
+      const r = await processScheduledPushesForProject(proj);
+      results.push(r);
+    } catch (err: any) {
+      console.error(`[CronCheck ${proj} Error]:`, err?.message);
+      results.push({ projectId: proj, error: err?.message || 'failed' });
+    }
+  }
+
   res.json({
     success: true,
-    vapidConfigured,
     checkedAt: new Date().toISOString(),
-    status: 'ok',
+    results,
   });
 });

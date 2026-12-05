@@ -88,6 +88,9 @@ if (fs.existsSync(vapidPath)) {
     envVars.push({ name: 'VAPID_PRIVATE_KEY', value: vapidCfg.privateKey });
     envVars.push({ name: 'VAPID_SUBJECT', value: vapidCfg.subject || 'mailto:tofani100@gmail.com' });
   }
+  if (vapidCfg.cronSecret) {
+    envVars.push({ name: 'CRON_SECRET', value: vapidCfg.cronSecret });
+  }
 }
 
 const templateSpec = {
