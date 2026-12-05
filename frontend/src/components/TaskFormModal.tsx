@@ -30,6 +30,7 @@ export interface TaskFormDraft {
   priority: TaskPriority;
   forceRead: boolean;
   isPerennial?: boolean;
+  notifyTeam?: boolean;
   reminderOffsetsMin: number[];
   attachments: AttachmentMeta[];
 }
@@ -94,6 +95,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const [priority, setPriority] = useState<TaskPriority>('media');
   const [forceRead, setForceRead] = useState<boolean>(false);
   const [isPerennial, setIsPerennial] = useState<boolean>(false);
+  const [notifyTeam, setNotifyTeam] = useState<boolean>(false);
   const [reminderOffsets, setReminderOffsets] = useState<number[]>([]);
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
 
@@ -125,6 +127,12 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         canDemandForceReadAndInsistentReminders ? Boolean(initialDraft.forceRead) : false
       );
       setIsPerennial(Boolean(initialDraft.isPerennial));
+      setNotifyTeam(
+        !initialDraft.id &&
+          (allowedTab === 'ci' ||
+            Boolean(initialDraft.forceRead) ||
+            initialDraft.priority === 'alta')
+      );
       setReminderOffsets(
         canDemandForceReadAndInsistentReminders ? initialDraft.reminderOffsetsMin || [] : []
       );
@@ -214,6 +222,11 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             ? forceRead
             : false,
         isPerennial,
+        notifyTeam:
+          !initialDraft?.id &&
+          (targetTab === 'ci' || targetTab === 'group' || targetTab === 'store')
+            ? notifyTeam
+            : false,
         reminderOffsetsMin:
           !isPerennial &&
           (targetTab === 'ci' || targetTab === 'group' || targetTab === 'store') &&
@@ -497,6 +510,22 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         {(targetTab === 'ci' || targetTab === 'group' || targetTab === 'store') &&
           canDemandForceReadAndInsistentReminders && (
           <div className="p-2.5 rounded-xl bg-amber-50/80 border border-[#FFCC00] space-y-2">
+            {!isEditing && (
+              <label
+                htmlFor="notify-team-push"
+                className="flex items-center gap-2 text-xs font-bold text-[#003399] cursor-pointer"
+              >
+                <input
+                  id="notify-team-push"
+                  type="checkbox"
+                  checked={notifyTeam}
+                  onChange={(e) => setNotifyTeam(e.target.checked)}
+                  className="w-4 h-4 accent-[#003399]"
+                />
+                <BellRing className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Notificar equipe por Push (mesmo com app fechado)</span>
+              </label>
+            )}
             <label
               htmlFor="force-read-check"
               className="flex items-center gap-2 text-xs font-bold text-slate-900 cursor-pointer"

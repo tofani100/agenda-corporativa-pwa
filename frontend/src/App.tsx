@@ -12,7 +12,7 @@ import { AdminBanner } from './components/AdminBanner';
 import { VersionFooter } from './components/VersionFooter';
 
 const AuthenticatedShell: React.FC = () => {
-  const { profile, loading, enableNotifications } = useAuth();
+  const { profile, loading, enableNotifications, testNotifications } = useAuth();
   const {
     isMaster,
     isRegionalDirector,
@@ -111,9 +111,11 @@ const AuthenticatedShell: React.FC = () => {
         }
         notificationsEnabled={notificationsActive}
         onEnableNotifications={async () => {
-          const ok = await enableNotifications();
-          if (ok) setNotificationsActive(true);
+          const res = await enableNotifications();
+          if (res.ok) setNotificationsActive(true);
+          return res;
         }}
+        onTestNotifications={testNotifications}
       />
 
       {activeView === 'master' && canManageApprovals ? (

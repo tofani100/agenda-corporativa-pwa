@@ -24,8 +24,15 @@ import {
   X,
   CheckCircle2,
   ClipboardList,
+  Bell,
 } from 'lucide-react';
 import { db } from '../services/firebase';
+import {
+  dispatchWebPushToScope,
+  getWebPushStatus,
+  updateAppBadge,
+  WebPushStatus,
+} from '../services/webPush';
 import {
   AiParsedTask,
   AiSmartFilter,
@@ -90,7 +97,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
   aiModalRequest,
   onCloseAiModalRequest,
 }) => {
-  const { profile } = useAuth();
+  const { profile, enableNotifications } = useAuth();
+  const [pushStatus, setPushStatus] = useState<WebPushStatus>(() => getWebPushStatus());
+  const [pushBannerDismissed, setPushBannerDismissed] = useState<boolean>(false);
+  const [pushBannerMsg, setPushBannerMsg] = useState<string | null>(null);
   const {
     isAdminMode,
     isMaster,
@@ -604,6 +614,40 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [mergedIndividualTasks, selectedDate]
   );
 
+  // Atualiza o contador numérico (App Badge) no ícone do PWA instalado
+  useEffect(() => {
+    const total =
+      ciDayPendingCount +
+      groupDayPendingCount +
+      storeDayPendingCount +
+      individualDayPendingCount;
+    updateAppBadge(total);
+  }, [ciDayPendingCount, groupDayPendingCount, storeDayPendingCount, individualDayPendingCount]);
+
+  // Deep-link: ao tocar em uma notificação Push (?task=ID&tab=ci|group|store), abre direto a tarefa
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const taskId = params.get('task');
+    const tabParam = params.get('tab') as TaskTab | null;
+    if (!taskId) return;
+
+    const allPools: Array<{ tab: TaskTab; items: DisplayTask[] }> = [
+      { tab: 'ci', items: mergedCiTasks },
+      { tab: 'group', items: mergedGroupTasks },
+      { tab: 'store', items: mergedStoreTasks },
+      { tab: 'individual', items: mergedIndividualTasks },
+    ];
+    for (const pool of allPools) {
+      if (pool.items.some((t) => t.id === taskId)) {
+        setActiveTab(tabParam || pool.tab);
+        setSelectedTaskId({ id: taskId, source: pool.tab });
+        window.history.replaceState({}, '', window.location.pathname);
+        break;
+      }
+    }
+  }, [mergedCiTasks, mergedGroupTasks, mergedStoreTasks, mergedIndividualTasks]);
+
   const activeSelectedTask: DisplayTask | null = useMemo(() => {
     if (!selectedTaskId) return null;
     const pool =
@@ -754,7 +798,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
       } else {
-        await addDoc(collection(db, 'ci_tasks'), {
+        const createdRef = await addDoc(collection(db, 'ci_tasks'), {
           groupId: profile.groupId,
           title: draft.title,
           description: draft.description,
@@ -772,6 +816,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
         setActiveTab('ci');
+        if (draft.notifyTeam && profile.groupId) {
+          dispatchWebPushToScope({
+            scope: 'ci',
+            groupId: profile.groupId,
+            title: `📢 Novo CI • ${profile.groupId}`,
+            body: draft.title,
+            taskId: createdRef.id,
+            forceRead: draft.forceRead,
+            triggerLabel: 'new_ci',
+          }).catch(() => {});
+        }
       }
       return;
     }
@@ -791,7 +846,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
       } else {
-        await addDoc(collection(db, 'group_tasks'), {
+        const createdRef = await addDoc(collection(db, 'group_tasks'), {
           groupId: profile.groupId,
           title: draft.title,
           description: draft.description,
@@ -809,6 +864,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
         setActiveTab('group');
+        if (draft.notifyTeam && profile.groupId) {
+          dispatchWebPushToScope({
+            scope: 'group',
+            groupId: profile.groupId,
+            title: `📌 Nova Tarefa • ${profile.groupId}`,
+            body: draft.title,
+            taskId: createdRef.id,
+            forceRead: draft.forceRead,
+            triggerLabel: 'new_group_task',
+          }).catch(() => {});
+        }
       }
       return;
     }
@@ -828,7 +894,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
       } else {
-        await addDoc(collection(db, 'store_tasks'), {
+        const createdRef = await addDoc(collection(db, 'store_tasks'), {
           storeCode: activeStoreCode,
           storeName: activeStoreName,
           groupId: activeStoreGroupId || profile.groupId || '',
@@ -848,6 +914,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
         setActiveTab('store');
+        if (draft.notifyTeam && activeStoreCode) {
+          dispatchWebPushToScope({
+            scope: 'store',
+            groupId: activeStoreGroupId || profile.groupId || '',
+            storeCode: activeStoreCode,
+            title: `🏪 Loja ${activeStoreCode} • Nova Tarefa`,
+            body: draft.title,
+            taskId: createdRef.id,
+            forceRead: draft.forceRead,
+            triggerLabel: 'new_store_task',
+          }).catch(() => {});
+        }
       }
       return;
     }
@@ -952,6 +1030,50 @@ export const Dashboard: React.FC<DashboardProps> = ({
         isAdminMode ? 'bg-[#FEF2F2]' : 'bg-[#F4F6F9]'
       }`}
     >
+      {/* Banner discreto para ativar Notificações em 2º Plano (Android, PC e guia rápido iOS) */}
+      {!pushBannerDismissed &&
+        (pushStatus === 'default' || pushStatus === 'ios-needs-install') && (
+          <div className="bg-blue-50 border-b border-blue-200 text-[#003399] px-3 py-1.5">
+            <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-bold">
+                <Bell className="w-3.5 h-3.5 shrink-0 text-[#003399]" aria-hidden="true" />
+                <span className="truncate">
+                  {pushBannerMsg ||
+                    (pushStatus === 'ios-needs-install'
+                      ? 'iPhone: toque em Compartilhar (↑) → Adicionar à Tela de Início para receber notificações.'
+                      : 'Ative os alertas para receber CI\'s e tarefas mesmo com o app fechado.')}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {pushStatus === 'default' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await enableNotifications();
+                      if (res.ok) {
+                        setPushStatus('granted');
+                        setPushBannerDismissed(true);
+                      } else if (res.message) {
+                        setPushBannerMsg(res.message);
+                      }
+                    }}
+                    className="px-2.5 py-0.5 rounded-md bg-[#003399] text-white text-[11px] font-extrabold cursor-pointer"
+                  >
+                    Ativar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Fechar aviso de notificações"
+                  onClick={() => setPushBannerDismissed(true)}
+                  className="p-0.5 text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       {/* Banner Amarelo Fixo p/ Tarefas com Confirmação de Leitura Obrigatória */}
       {pendingForceReadTasks.length > 0 && (
         <div className="bg-[#FFCC00] border-b border-amber-400 text-[#003399] px-3 py-1.5 shadow-2xs">

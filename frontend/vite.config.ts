@@ -12,11 +12,13 @@ export default defineConfig({
       manifest: false, // Utilizamos public/manifest.webmanifest customizado conforme PRD
       includeAssets: [
         'manifest.webmanifest',
+        'push-sw.js',
         'icons/icon-192x192.png',
         'icons/icon-512x512.png',
         'icons/apple-touch-icon.png',
       ],
       workbox: {
+        importScripts: ['/push-sw.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallback: '/index.html',

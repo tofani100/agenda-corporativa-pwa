@@ -5,6 +5,7 @@ backend-cloud-run/dist/
 .firebase/
 .env
 .env.local
+backend-cloud-run/.env.vapid.json
 *.log
 .DS_Store
 Thumbs.db

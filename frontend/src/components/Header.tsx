@@ -27,7 +27,8 @@ interface HeaderProps {
   onToggleMasterPanel: () => void;
   pendingRequestsCount?: number;
   notificationsEnabled: boolean;
-  onEnableNotifications: () => void;
+  onEnableNotifications: () => Promise<{ ok: boolean; message?: string }>;
+  onTestNotifications?: () => Promise<{ ok: boolean; message: string }>;
 }
 
 function isSameDay(a: Date, b: Date): boolean {
@@ -59,8 +60,10 @@ export const Header: React.FC<HeaderProps> = ({
   pendingRequestsCount = 0,
   notificationsEnabled,
   onEnableNotifications,
+  onTestNotifications,
 }) => {
   const { profile, logout } = useAuth();
+  const [pushFeedback, setPushFeedback] = useState<string | null>(null);
   const {
     isAdminMode,
     canUseAdminMode,
@@ -276,24 +279,40 @@ export const Header: React.FC<HeaderProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        if (!notificationsEnabled) onEnableNotifications();
+                      onClick={async () => {
+                        setPushFeedback(null);
+                        if (notificationsEnabled && onTestNotifications) {
+                          setPushFeedback('Enviando teste...');
+                          const res = await onTestNotifications();
+                          setPushFeedback(res.message);
+                        } else {
+                          const res = await onEnableNotifications();
+                          if (res.ok) {
+                            setPushFeedback('Alertas Push ativados neste dispositivo!');
+                          } else if (res.message) {
+                            setPushFeedback(res.message);
+                          }
+                        }
                       }}
                       className="w-full px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                     >
                       {notificationsEnabled ? (
                         <>
-                          <CheckCircle2 className="w-4 h-4 text-[#16A34A]" aria-hidden="true" />
-                          <span>Alertas Push Ativos</span>
+                          <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" aria-hidden="true" />
+                          <span>Alertas Push Ativos (Testar)</span>
                         </>
                       ) : (
                         <>
-                          <Bell className="w-4 h-4 text-[#EA580C]" aria-hidden="true" />
-                          <span>Ativar Alertas Push</span>
+                          <Bell className="w-4 h-4 text-[#EA580C] shrink-0" aria-hidden="true" />
+                          <span>Ativar Alertas em 2º Plano</span>
                         </>
                       )}
                     </button>
+                    {pushFeedback && (
+                      <p className="px-3.5 pb-1.5 text-[11px] font-semibold text-[#003399] leading-snug">
+                        {pushFeedback}
+                      </p>
+                    )}
                   </div>
 
                   <div className="border-t border-slate-100 pt-1">

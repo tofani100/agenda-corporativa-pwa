@@ -79,6 +79,17 @@ if (geminiKey) {
   envVars.push({ name: 'GEMINI_API_KEY', value: geminiKey });
 }
 
+// Injeta chaves VAPID locais (não versionadas no Git) para envio real de Web Push
+const vapidPath = path.join(backendDir, '.env.vapid.json');
+if (fs.existsSync(vapidPath)) {
+  const vapidCfg = JSON.parse(fs.readFileSync(vapidPath, 'utf8'));
+  if (vapidCfg.publicKey && vapidCfg.privateKey) {
+    envVars.push({ name: 'VAPID_PUBLIC_KEY', value: vapidCfg.publicKey });
+    envVars.push({ name: 'VAPID_PRIVATE_KEY', value: vapidCfg.privateKey });
+    envVars.push({ name: 'VAPID_SUBJECT', value: vapidCfg.subject || 'mailto:tofani100@gmail.com' });
+  }
+}
+
 const templateSpec = {
   scaling: { maxInstanceCount: 4 },
   timeout: '120s',
@@ -106,8 +117,8 @@ const templateSpec = {
 };
 
 let deployedSvc;
-try {
-  const existing = await runv2.getService(gcpProjectId, region, serviceId);
+const existing = await runv2.getService(gcpProjectId, region, serviceId).catch(() => null);
+if (existing) {
   deployedSvc = await runv2.updateService(
     {
       name: existing.name,
@@ -121,7 +132,7 @@ try {
       pollTimeoutMs: 10 * 60 * 1000,
     }
   );
-} catch {
+} else {
   deployedSvc = await runv2.createService(
     gcpProjectId,
     region,

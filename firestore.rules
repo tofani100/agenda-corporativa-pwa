@@ -66,6 +66,7 @@ rules_version = '2';
 //      - nickname: string | null (optional, <= 80 chars)
 //      - jobTitle: string | null (optional, <= 60 chars, RBAC-locked)
 //      - fcmTokens: list<string> (optional, <= 15 tokens, each 1..1024 chars)
+//      - webPushSubs: list<map> (optional, <= 5 browser push subscription objects: endpoint, p256dh, auth)
 //      - active: bool (optional)
 //      - uid: string (optional, must match path {uid})
 //      - createdAt: timestamp (optional, immutable once set)
@@ -382,6 +383,20 @@ service cloud.firestore {
         && (tokens.size() == 0 || (tokens[0] is string && tokens[0].size() >= 1 && tokens[0].size() <= 1024));
     }
 
+    function isValidWebPushSubs(subs) {
+      return subs is list
+        && subs.size() <= 5
+        && (
+          subs.size() == 0
+          || (
+            subs[0] is map
+            && (!('endpoint' in subs[0]) || isValidUrl(subs[0]['endpoint']))
+            && (!('p256dh' in subs[0]) || (subs[0]['p256dh'] is string && subs[0]['p256dh'].size() <= 512))
+            && (!('auth' in subs[0]) || (subs[0]['auth'] is string && subs[0]['auth'].size() <= 256))
+          )
+        );
+    }
+
     function isValidReminders(reminders) {
       return reminders is list && reminders.size() <= 10;
     }
@@ -491,7 +506,7 @@ service cloud.firestore {
         && hasOnlyAllowedFields(data, [
           'uid', 'name', 'email', 'photoURL', 'role', 'canPostToGroup',
           'groupId', 'chapa', 'nickname', 'jobTitle', 'hasGroupAccess', 'storeCode',
-          'storeName', 'canPostToStore', 'fcmTokens', 'active',
+          'storeName', 'canPostToStore', 'fcmTokens', 'webPushSubs', 'active',
           'createdAt', 'updatedAt', 'lastLoginAt'
         ])
         && uidUnchanged(data, uid)
@@ -509,6 +524,7 @@ service cloud.firestore {
         && isOptionalString(data, 'storeName', 150)
         && (!('canPostToStore' in data) || data.canPostToStore is bool)
         && (!('fcmTokens' in data) || isValidFcmTokens(data.fcmTokens))
+        && (!('webPushSubs' in data) || isValidWebPushSubs(data.webPushSubs))
         && (!('active' in data) || data.active is bool)
         && isOptionalTimestamp(data, 'createdAt')
         && isOptionalTimestamp(data, 'updatedAt')

@@ -29,7 +29,7 @@ import { AttachmentMeta, DisplayTask, TaskOverride } from '../types';
 import { DynamicTaskIcon } from '../utils/lucideIconMap';
 import { useAdminMode } from '../contexts/AdminModeContext';
 import { useAuth } from '../contexts/AuthContext';
-import { dispatchInsistentPushNotification } from '../services/aiService';
+import { dispatchWebPushToScope } from '../services/webPush';
 
 interface TaskDetailDrawerProps {
   task: DisplayTask | null;
@@ -183,39 +183,33 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
   const handleSendInsistentPush = async () => {
     if (!task || !profile) return;
-    setPushStatusMsg('Disparando alerta push...');
+    setPushStatusMsg('Disparando alerta push em 2º plano...');
     try {
-      const targetQuery =
-        task.source === 'store'
-          ? query(collection(db, 'users'), where('storeCode', '==', profile.storeCode))
-          : query(collection(db, 'users'), where('groupId', '==', profile.groupId));
-      const usersSnap = await getDocs(targetQuery);
-      const tokens: string[] = [];
-      usersSnap.forEach((u) => {
-        const t = u.data().fcmTokens;
-        if (Array.isArray(t)) tokens.push(...t);
-      });
+      const scope =
+        task.source === 'store' ? 'store' : task.source === 'ci' ? 'ci' : 'group';
       const scopeLabel =
         task.source === 'store'
-          ? `Loja ${profile.storeCode}`
+          ? `Loja ${task.storeCode || profile.storeCode}`
           : task.source === 'ci'
-          ? `CI • ${profile.groupId || 'GGL'}`
-          : profile.groupId || 'GGL';
-      await dispatchInsistentPushNotification({
-        tokens,
-        title: `⚠️ Lembrete Urgente • ${scopeLabel}`,
+          ? `CI • ${task.groupId || profile.groupId || 'GGL'}`
+          : task.groupId || profile.groupId || 'GGL';
+      const res = await dispatchWebPushToScope({
+        scope,
+        groupId: task.groupId || profile.groupId || '',
+        storeCode: task.storeCode || profile.storeCode || '',
+        title: `⚠️ Alerta • ${scopeLabel}`,
         body: task.title,
         taskId: task.id,
         forceRead: task.forceRead,
         triggerLabel: 'insistent_admin_push',
       });
       setPushStatusMsg(
-        tokens.length > 0
-          ? `Alerta enviado para ${tokens.length} dispositivo(s).`
-          : 'Gatilho registrado! Os colaboradores receberão ao ativarem alertas.'
+        res.sentCount > 0
+          ? `Alerta enviado para ${res.sentCount} dispositivo(s) em segundo plano!`
+          : 'Nenhum dispositivo da equipe ativou alertas Push ainda.'
       );
     } catch {
-      setPushStatusMsg('Gatilho de lembrete registrado.');
+      setPushStatusMsg('Erro ao disparar alerta push.');
     }
   };
 

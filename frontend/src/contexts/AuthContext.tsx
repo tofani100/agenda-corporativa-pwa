@@ -23,8 +23,12 @@ import {
   db,
   googleProvider,
   appleProvider,
-  requestPushNotificationToken,
 } from '../services/firebase';
+import {
+  subscribeUserToWebPush,
+  syncExistingWebPushSubscription,
+  sendSelfTestWebPush,
+} from '../services/webPush';
 import { AccessRequest, UserProfile } from '../types';
 
 export interface PendingApprovalUser {
@@ -58,7 +62,8 @@ interface AuthContextValue {
     isRegionalOnly: boolean;
   }) => Promise<void>;
   logout: () => Promise<void>;
-  enableNotifications: () => Promise<boolean>;
+  enableNotifications: () => Promise<{ ok: boolean; message?: string }>;
+  testNotifications: () => Promise<{ ok: boolean; message: string }>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -247,6 +252,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setFirebaseUser(user);
           setProfile(syncedProfile);
           setLoading(false);
+          // Sincroniza silenciosamente a assinatura Web Push se a permissão já estiver ativa neste dispositivo
+          syncExistingWebPushSubscription(user.uid).catch(() => {});
         },
         async (err) => {
           console.error('[Whitelist Validation Error]:', err);
@@ -367,27 +374,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await signOut(auth);
   };
 
-  const enableNotifications = async (): Promise<boolean> => {
-    if (!firebaseUser || !profile) return false;
-    const token = await requestPushNotificationToken();
-    if (!token) return false;
-    try {
-      await updateDoc(doc(db, 'users', firebaseUser.uid), {
-        fcmTokens: arrayUnion(token),
-        updatedAt: serverTimestamp(),
-      });
-      setProfile((prev) =>
-        prev
-          ? {
-              ...prev,
-              fcmTokens: Array.from(new Set([...prev.fcmTokens, token])),
-            }
-          : prev
-      );
-      return true;
-    } catch {
-      return false;
+  const enableNotifications = async (): Promise<{ ok: boolean; message?: string }> => {
+    if (!firebaseUser || !profile) {
+      return { ok: false, message: 'Faça login primeiro para ativar notificações.' };
     }
+    const res = await subscribeUserToWebPush(firebaseUser.uid);
+    return { ok: res.ok, message: res.message };
+  };
+
+  const testNotifications = async (): Promise<{ ok: boolean; message: string }> => {
+    if (!firebaseUser || !profile) {
+      return { ok: false, message: 'Sessão não autenticada.' };
+    }
+    return sendSelfTestWebPush(firebaseUser.uid);
   };
 
   return (
@@ -407,6 +406,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         submitAccessRequestDetails,
         logout,
         enableNotifications,
+        testNotifications,
       }}
     >
       {children}
