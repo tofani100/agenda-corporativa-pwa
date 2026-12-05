@@ -140,24 +140,21 @@ export async function subscribeUserToWebPush(
     };
   }
 
-  let permission: NotificationPermission;
-  try {
-    permission =
-      Notification.permission === 'granted'
-        ? 'granted'
-        : await withTimeout(Notification.requestPermission(), 15000, 'permissão do navegador');
-  } catch (err: any) {
-    return {
-      ok: false,
-      status: 'default',
-      message: err?.message || 'Não houve resposta da permissão de notificações.',
-    };
+  let permission: NotificationPermission | 'timeout' = Notification.permission;
+  if (permission === 'default') {
+    try {
+      // No Samsung Internet WebAPK, Notification.requestPermission() pode travar mesmo com permissão ativa no Android.
+      // Se der timeout em 4s, seguimos direto para pushManager.subscribe() para aproveitar a permissão nativa do SO.
+      permission = await withTimeout(Notification.requestPermission(), 4000, 'permissão');
+    } catch {
+      permission = 'timeout';
+    }
   }
 
-  if (permission !== 'granted') {
+  if (permission === 'denied') {
     return {
       ok: false,
-      status: permission === 'denied' ? 'denied' : 'default',
+      status: 'denied',
       message:
         'Permissão de notificações bloqueada. Libere nas configurações do navegador ou do celular.',
     };
@@ -218,10 +215,13 @@ export async function subscribeUserToWebPush(
     return { ok: true, status: 'granted', subscription: serialized };
   } catch (err: any) {
     console.warn('[WebPush Subscribe Error]:', err);
+    const isSamsung = /SamsungBrowser/i.test(navigator.userAgent);
     return {
       ok: false,
       status: 'default',
-      message: err?.message || 'Não foi possível registrar este dispositivo para Push.',
+      message: isSamsung
+        ? 'O Samsung Internet bloqueou o Push neste WebAPK. Instale ou abra pelo Google Chrome para receber notificações em 2º plano.'
+        : err?.message || 'Não foi possível registrar este dispositivo para Push.',
     };
   }
 }

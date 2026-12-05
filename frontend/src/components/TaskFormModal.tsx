@@ -129,9 +129,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       setIsPerennial(Boolean(initialDraft.isPerennial));
       setNotifyTeam(
         !initialDraft.id &&
-          (allowedTab === 'ci' ||
-            Boolean(initialDraft.forceRead) ||
-            initialDraft.priority === 'alta')
+          (allowedTab === 'ci' || allowedTab === 'group' || allowedTab === 'store')
       );
       setReminderOffsets(
         canDemandForceReadAndInsistentReminders ? initialDraft.reminderOffsetsMin || [] : []
