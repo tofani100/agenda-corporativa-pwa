@@ -2,8 +2,9 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { auth, storage } from './firebase';
 import { AttachmentMeta } from '../types';
 
-const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25MB (PRD 5)
-const MAX_DOC_BYTES = 10 * 1024 * 1024; // 10MB para PDFs e Planilhas (PRD 5)
+const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25MB
+const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25MB para PDFs (V-35)
+const MAX_SPREADSHEET_BYTES = 10 * 1024 * 1024; // 10MB para Planilhas e demais docs
 const MAX_IMAGE_PX = 1280;
 const IMAGE_WEBP_QUALITY = 0.75;
 const THUMB_MAX_PX = 220;
@@ -12,12 +13,16 @@ const THUMB_WEBP_QUALITY = 0.62; // ~10KB-20KB
 export function validateAttachmentSize(file: File): string | null {
   const isVideo = file.type.startsWith('video/');
   const isImage = file.type.startsWith('image/');
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
 
   if (isVideo && file.size > MAX_VIDEO_BYTES) {
     return `O vídeo "${file.name}" excede o limite máximo de 25MB.`;
   }
-  if (!isVideo && !isImage && file.size > MAX_DOC_BYTES) {
-    return `O arquivo "${file.name}" excede o limite de 10MB para documentos/planilhas.`;
+  if (isPdf && file.size > MAX_PDF_BYTES) {
+    return `O PDF "${file.name}" excede o limite máximo de 25MB.`;
+  }
+  if (!isVideo && !isImage && !isPdf && file.size > MAX_SPREADSHEET_BYTES) {
+    return `O arquivo "${file.name}" excede o limite de 10MB para planilhas/documentos.`;
   }
   if (file.size > MAX_VIDEO_BYTES) {
     return `O arquivo "${file.name}" excede o limite máximo de 25MB.`;

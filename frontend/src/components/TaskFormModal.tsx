@@ -631,7 +631,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         <div>
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs font-bold text-slate-700">
-              Anexos ({attachments.length}/10) — PDF/Planilha ≤10MB, Vídeo ≤25MB
+              Anexos ({attachments.length}/10) — Planilha ≤10MB, PDF/Vídeo ≤25MB
             </span>
           </div>
 
@@ -642,7 +642,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             {uploading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                <span>Otimizando e enviando anexo(s)...</span>
+                <span>Enviando anexo(s)... aguarde</span>
               </>
             ) : (
               <>

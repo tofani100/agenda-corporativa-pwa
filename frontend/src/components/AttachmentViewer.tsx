@@ -18,10 +18,42 @@ interface AttachmentViewerProps {
   onClose: () => void;
 }
 
-// Cache leve em memória dos últimos 5 PDFs baixados para reabertura instantânea (0ms)
+// Cache leve em memória RAM com teto de 30 MB totais (evita estouro de RAM em PDFs de 25 MB;
+// a 2ª abertura também é atendida instantaneamente pelo cache em disco do Service Worker)
+const MAX_PDF_RAM_CACHE_BYTES = 30 * 1024 * 1024;
 const pdfBytesCache = new Map<string, Uint8Array>();
+let pdfBytesCacheTotal = 0;
 
-async function fetchPdfBytesWithRetry(url: string, maxAttempts = 3): Promise<Uint8Array> {
+function putPdfInRamCache(url: string, bytes: Uint8Array) {
+  if (bytes.byteLength > MAX_PDF_RAM_CACHE_BYTES) return;
+  const existing = pdfBytesCache.get(url);
+  if (existing) {
+    pdfBytesCacheTotal -= existing.byteLength;
+    pdfBytesCache.delete(url);
+  }
+  while (
+    pdfBytesCache.size > 0 &&
+    pdfBytesCacheTotal + bytes.byteLength > MAX_PDF_RAM_CACHE_BYTES
+  ) {
+    const oldestKey = pdfBytesCache.keys().next().value;
+    if (!oldestKey) break;
+    const removed = pdfBytesCache.get(oldestKey);
+    if (removed) pdfBytesCacheTotal -= removed.byteLength;
+    pdfBytesCache.delete(oldestKey);
+  }
+  pdfBytesCache.set(url, bytes);
+  pdfBytesCacheTotal += bytes.byteLength;
+}
+
+function formatMb(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1).replace('.', ',');
+}
+
+async function fetchPdfBytesWithRetry(
+  url: string,
+  maxAttempts = 3,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<Uint8Array> {
   const cached = pdfBytesCache.get(url);
   if (cached) {
     // Retorna cópia porque o pdf.js transfere o buffer para o Web Worker
@@ -30,9 +62,9 @@ async function fetchPdfBytesWithRetry(url: string, maxAttempts = 3): Promise<Uin
 
   let lastErr: unknown = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 60000);
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 20000);
       const res = await fetch(url, {
         method: 'GET',
         mode: 'cors',
@@ -40,24 +72,55 @@ async function fetchPdfBytesWithRetry(url: string, maxAttempts = 3): Promise<Uin
         cache: 'force-cache',
         signal: controller.signal,
       });
-      clearTimeout(timeoutId);
 
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength < 100) {
+
+      const contentLength = Number(res.headers.get('content-length') || '0');
+      let bytes: Uint8Array;
+
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let loaded = 0;
+        let lastReportAt = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            loaded += value.byteLength;
+            const now = Date.now();
+            if (onProgress && (now - lastReportAt > 120 || loaded === contentLength)) {
+              lastReportAt = now;
+              onProgress(loaded, contentLength);
+            }
+          }
+        }
+
+        bytes = new Uint8Array(loaded);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+      } else {
+        const buf = await res.arrayBuffer();
+        bytes = new Uint8Array(buf);
+      }
+
+      clearTimeout(timeoutId);
+
+      if (bytes.byteLength < 100) {
         throw new Error('PDF vazio ou incompleto');
       }
 
-      const bytes = new Uint8Array(buf);
-      if (pdfBytesCache.size >= 5) {
-        const oldestKey = pdfBytesCache.keys().next().value;
-        if (oldestKey) pdfBytesCache.delete(oldestKey);
-      }
-      pdfBytesCache.set(url, bytes);
+      putPdfInRamCache(url, bytes);
       return bytes.slice();
     } catch (err) {
+      clearTimeout(timeoutId);
       lastErr = err;
       if (attempt < maxAttempts) {
         await new Promise((r) => setTimeout(r, attempt * 800));
@@ -87,6 +150,7 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
   const [pdfTotalPages, setPdfTotalPages] = useState<number>(0);
   const [pdfScale, setPdfScale] = useState<number>(1.25);
   const [loadingAsset, setLoadingAsset] = useState<boolean>(false);
+  const [downloadProgress, setDownloadProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
 
   // Estado para visualização inline de planilhas XLSX/CSV
@@ -103,6 +167,7 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
       setPdfPage(1);
       setPdfTotalPages(0);
       setSheetRows([]);
+      setDownloadProgress(null);
       setAssetError(null);
       if (!dialog.open) {
         dialog.showModal();
@@ -177,11 +242,17 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
 
     (async () => {
       setLoadingAsset(true);
+      setDownloadProgress(null);
       setAssetError(null);
       try {
+        const expectedTotal = attachment.size || 0;
         const [pdfjs, bytes] = await Promise.all([
           import('pdfjs-dist'),
-          fetchPdfBytesWithRetry(attachment.url, 3),
+          fetchPdfBytesWithRetry(attachment.url, 3, (loaded, total) => {
+            if (!cancelled) {
+              setDownloadProgress({ loaded, total: total || expectedTotal });
+            }
+          }),
         ]);
         if (cancelled) return;
 
@@ -238,7 +309,8 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
     };
   }, [attachment, isPdf]);
 
-  // Renderiza TODAS as páginas empilhadas verticalmente (rolagem natural, sem setas)
+  // Renderização PROGRESSIVA sob demanda (Páginas 1-2 imediatas + IntersectionObserver para o restante)
+  // Mantém PDFs de 25 MB e 50+ páginas rápidos e leves no celular sem travar a RAM
   const pagesContainerRef = useRef<HTMLDivElement | null>(null);
   const [pdfZoomed, setPdfZoomed] = useState<boolean>(false);
 
@@ -249,38 +321,113 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
     container.innerHTML = '';
 
     const availableWidth = Math.max(280, container.clientWidth - 8);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    // Limita DPR em 2 para manter alta nitidez consumindo até metade da RAM em telas mobile 3x/4x
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const renderedPages = new Set<number>();
+    const renderingPages = new Set<number>();
+    let observer: IntersectionObserver | null = null;
+
+    const renderPageIntoSlot = async (pageNum: number, slot: HTMLDivElement) => {
+      if (cancelled || renderedPages.has(pageNum) || renderingPages.has(pageNum)) return;
+      renderingPages.add(pageNum);
+      try {
+        const page = await pdfDoc.getPage(pageNum);
+        if (cancelled) return;
+        const base = page.getViewport({ scale: 1 });
+        const fitScale = (availableWidth / base.width) * (pdfZoomed ? 1.8 : 1);
+        const viewport = page.getViewport({ scale: fitScale * dpr });
+
+        const cssW = Math.floor(viewport.width / dpr);
+        const cssH = Math.floor(viewport.height / dpr);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        canvas.style.width = `${cssW}px`;
+        canvas.style.height = `${cssH}px`;
+        canvas.setAttribute('aria-label', `Página ${pageNum} de ${pdfDoc.numPages}`);
+        canvas.className = 'block mx-auto bg-white rounded-md shadow-md';
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        if (cancelled) return;
+
+        slot.innerHTML = '';
+        slot.style.minHeight = `${cssH}px`;
+        slot.appendChild(canvas);
+        renderedPages.add(pageNum);
+      } catch {
+        // ignora falha pontual de renderização em página isolada
+      } finally {
+        renderingPages.delete(pageNum);
+      }
+    };
 
     (async () => {
-      for (let n = 1; n <= pdfDoc.numPages; n++) {
+      // Calcula proporção da página 1 para reservar altura exata dos placeholders sem pulos no scroll
+      let estWidth = Math.floor(availableWidth * (pdfZoomed ? 1.8 : 1));
+      let estHeight = Math.floor(estWidth * 1.414); // proporção A4 padrão como fallback
+      try {
+        const firstPage = await pdfDoc.getPage(1);
         if (cancelled) return;
-        try {
-          const page = await pdfDoc.getPage(n);
+        const base = firstPage.getViewport({ scale: 1 });
+        const fitScale = (availableWidth / base.width) * (pdfZoomed ? 1.8 : 1);
+        estWidth = Math.floor(base.width * fitScale);
+        estHeight = Math.floor(base.height * fitScale);
+      } catch {
+        // usa fallback A4
+      }
+
+      const slots: HTMLDivElement[] = [];
+      for (let n = 1; n <= pdfDoc.numPages; n++) {
+        const slot = document.createElement('div');
+        slot.dataset.page = String(n);
+        slot.style.width = `${estWidth}px`;
+        slot.style.minHeight = `${estHeight}px`;
+        slot.className =
+          'mx-auto mb-2 rounded-md bg-slate-900/70 border border-white/10 flex items-center justify-center text-xs text-slate-400';
+        slot.textContent = `Carregando página ${n}...`;
+        container.appendChild(slot);
+        slots.push(slot);
+      }
+
+      // Renderiza páginas 1 e 2 imediatamente para leitura instantânea
+      if (slots[0]) await renderPageIntoSlot(1, slots[0]);
+      if (!cancelled && slots[1]) await renderPageIntoSlot(2, slots[1]);
+      if (cancelled || slots.length <= 2) return;
+
+      // Demais páginas são renderizadas sob demanda conforme o usuário rola o documento
+      if (typeof IntersectionObserver !== 'undefined') {
+        observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue;
+              const slot = entry.target as HTMLDivElement;
+              const pageNum = Number(slot.dataset.page || '0');
+              if (pageNum > 0) {
+                observer?.unobserve(slot);
+                void renderPageIntoSlot(pageNum, slot);
+              }
+            }
+          },
+          { rootMargin: '600px 0px' }
+        );
+        for (let i = 2; i < slots.length; i++) {
+          observer.observe(slots[i]);
+        }
+      } else {
+        // Fallback para navegadores muito antigos sem IntersectionObserver
+        for (let i = 2; i < slots.length; i++) {
           if (cancelled) return;
-          const base = page.getViewport({ scale: 1 });
-          const fitScale = (availableWidth / base.width) * (pdfZoomed ? 1.8 : 1);
-          const viewport = page.getViewport({ scale: fitScale * dpr });
-
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.floor(viewport.width);
-          canvas.height = Math.floor(viewport.height);
-          canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
-          canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
-          canvas.setAttribute('aria-label', `Página ${n} de ${pdfDoc.numPages}`);
-          canvas.className = 'block mx-auto mb-2 bg-white rounded-md shadow-md';
-          container.appendChild(canvas);
-
-          const ctx = canvas.getContext('2d');
-          if (!ctx) continue;
-          await page.render({ canvasContext: ctx, viewport }).promise;
-        } catch {
-          // continua para a próxima página
+          await renderPageIntoSlot(i + 1, slots[i]);
         }
       }
     })();
 
     return () => {
       cancelled = true;
+      observer?.disconnect();
     };
   }, [pdfDoc, pdfZoomed]);
 
@@ -422,9 +569,37 @@ export const AttachmentViewer: React.FC<AttachmentViewerProps> = ({
             }`}
           >
             {loadingAsset && (
-              <div className="flex flex-col items-center gap-2 py-12 text-slate-300">
+              <div className="flex flex-col items-center gap-2.5 py-12 text-slate-300 w-full max-w-xs">
                 <Loader2 className="w-7 h-7 animate-spin text-[#FFCC00]" aria-hidden="true" />
-                <span className="text-xs">Abrindo anexo otimizado...</span>
+                {isPdf && downloadProgress && downloadProgress.loaded > 0 ? (
+                  <>
+                    <span className="text-xs font-semibold text-white">
+                      {downloadProgress.total > 0
+                        ? `Baixando PDF... ${Math.min(
+                            100,
+                            Math.round((downloadProgress.loaded / downloadProgress.total) * 100)
+                          )}% (${formatMb(downloadProgress.loaded)} / ${formatMb(
+                            downloadProgress.total
+                          )} MB)`
+                        : `Baixando PDF... ${formatMb(downloadProgress.loaded)} MB`}
+                    </span>
+                    {downloadProgress.total > 0 && (
+                      <div className="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                        <div
+                          className="h-full bg-[#FFCC00] transition-all duration-150"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round((downloadProgress.loaded / downloadProgress.total) * 100)
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-xs">Abrindo anexo otimizado...</span>
+                )}
               </div>
             )}
 

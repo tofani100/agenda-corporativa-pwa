@@ -36,7 +36,7 @@ async function getAttachmentsBucket() {
 
 /**
  * POST /api/storage/upload
- * Recebe anexos otimizados client-side (WebP + thumb, PDF <= 10MB, Planilha <= 10MB, Vídeo <= 25MB)
+ * Recebe anexos otimizados client-side (WebP + thumb, Planilha <= 10MB, PDF/Vídeo <= 25MB)
  * validando Firebase ID Token e salva no Google Cloud Storage (NUNCA no Firestore!).
  */
 storageRouter.post(
@@ -62,7 +62,7 @@ storageRouter.post(
       const gcsFile = bucket.file(objectKey);
 
       await gcsFile.save(file.buffer, {
-        resumable: false,
+        resumable: file.size > 5 * 1024 * 1024,
         contentType: file.mimetype || 'application/octet-stream',
         metadata: {
           cacheControl: 'public, max-age=31536000, immutable',
