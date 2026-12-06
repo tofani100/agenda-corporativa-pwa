@@ -16,20 +16,24 @@ import {
   ShieldCheck,
   ShieldAlert,
   Users,
+  Store,
+  RefreshCw,
+  Share2,
+  Copy,
+  Check,
+  MessageCircle,
+  Loader2,
 } from 'lucide-react';
-import {
-  collection,
-  collectionGroup,
-  getDocs,
-  query,
-  where,
-} from 'firebase/firestore';
-import { db } from '../services/firebase';
-import { AttachmentMeta, DisplayTask, TaskOverride } from '../types';
+import { AttachmentMeta, DisplayTask } from '../types';
 import { DynamicTaskIcon } from '../utils/lucideIconMap';
 import { useAdminMode } from '../contexts/AdminModeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { dispatchWebPushToScope } from '../services/webPush';
+import {
+  fetchTaskAuditReport,
+  formatAuditShareText,
+  TaskAuditReport,
+} from '../services/auditService';
 
 interface TaskDetailDrawerProps {
   task: DisplayTask | null;
@@ -81,8 +85,13 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const [showReschedulePicker, setShowReschedulePicker] = useState<boolean>(false);
   const [rescheduleValue, setRescheduleValue] = useState<string>('');
   const [confirmingDelete, setConfirmingDelete] = useState<boolean>(false);
-  const [auditEntries, setAuditEntries] = useState<TaskOverride[]>([]);
+  const [auditReport, setAuditReport] = useState<TaskAuditReport | null>(null);
+  const [auditOpen, setAuditOpen] = useState<boolean>(false);
   const [loadingAudit, setLoadingAudit] = useState<boolean>(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditFilter, setAuditFilter] = useState<'pending' | 'aware'>('pending');
+  const [auditViewMode, setAuditViewMode] = useState<'stores' | 'people'>('stores');
+  const [copiedAudit, setCopiedAudit] = useState<boolean>(false);
   const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -93,6 +102,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
       setShowReschedulePicker(false);
       setConfirmingDelete(false);
       setPushStatusMsg(null);
+      setAuditReport(null);
+      setAuditOpen(false);
+      setAuditError(null);
+      setAuditFilter('pending');
+      setAuditViewMode(task.source === 'store' ? 'people' : 'stores');
+      setCopiedAudit(false);
       setRescheduleValue(toDateTimeLocalString(task.effectiveDueDate));
       if (!dialog.open) {
         dialog.showModal();
@@ -133,53 +148,74 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
     };
   }, [onClose]);
 
-  useEffect(() => {
-    if (!task || (task.source !== 'group' && task.source !== 'store') || !profile) {
-      setAuditEntries([]);
-      return;
-    }
-    if (profile.role !== 'admin' && profile.role !== 'master') {
-      setAuditEntries([]);
-      return;
-    }
-
-    let cancelled = false;
-    (async () => {
-      setLoadingAudit(true);
-      try {
-        const q = query(
-          collectionGroup(db, 'task_overrides'),
-          where('taskId', '==', task.id)
-        );
-        const snap = await getDocs(q);
-        if (cancelled) return;
-        const rows: TaskOverride[] = [];
-        snap.forEach((docSnap) => {
-          const d = docSnap.data();
-          rows.push({
-            taskId: task.id,
-            uid: d.uid,
-            userChapa: d.userChapa || '',
-            userEmail: d.userEmail || 'colaborador',
-            userName: d.userName || d.userEmail || 'Colaborador',
-            status: d.status || 'pending',
-            customDueDate: d.customDueDate?.toDate ? d.customDueDate.toDate() : null,
-            readAt: d.readAt?.toDate ? d.readAt.toDate() : null,
-            completedAt: d.completedAt?.toDate ? d.completedAt.toDate() : null,
-          });
-        });
-        setAuditEntries(rows);
-      } catch {
-        setAuditEntries([]);
-      } finally {
-        if (!cancelled) setLoadingAudit(false);
+  const handleLoadAudit = async (forceRefresh = false) => {
+    if (!task || !profile) return;
+    setAuditOpen(true);
+    setLoadingAudit(true);
+    setAuditError(null);
+    try {
+      const report = await fetchTaskAuditReport(
+        task,
+        profile.groupId || '',
+        profile.storeCode || '',
+        forceRefresh
+      );
+      setAuditReport(report);
+      // Em CI's/GGL, se não houver lojas cadastradas no grupo, alterna automaticamente para Pessoas
+      if (report.scope !== 'store' && report.stores.length === 0) {
+        setAuditViewMode('people');
       }
-    })();
+    } catch (err: any) {
+      console.error('[Auditoria da Equipe]:', err);
+      setAuditError(
+        'Não foi possível carregar a auditoria agora. Tente atualizar em instantes.'
+      );
+    } finally {
+      setLoadingAudit(false);
+    }
+  };
 
-    return () => {
-      cancelled = true;
-    };
-  }, [task, profile]);
+  const getAuditSharePayload = () => {
+    if (!task || !auditReport) return '';
+    return formatAuditShareText(task, auditReport, auditViewMode, auditFilter);
+  };
+
+  const handleShareWhatsApp = () => {
+    const text = getAuditSharePayload();
+    if (!text) return;
+    const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleShareNativeOrEmail = async () => {
+    const text = getAuditSharePayload();
+    if (!text || !task || !auditReport) return;
+    const subject = `Auditoria de Ciência — ${task.title} (${auditReport.scopeLabel})`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: subject, text });
+        return;
+      } catch {
+        // usuário cancelou ou navegador bloqueou share; cai para mailto apenas se não foi AbortError
+      }
+    }
+    const mailto = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(
+      text
+    )}`;
+    window.location.href = mailto;
+  };
+
+  const handleCopyAudit = async () => {
+    const text = getAuditSharePayload();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedAudit(true);
+      setTimeout(() => setCopiedAudit(false), 2000);
+    } catch {
+      // fallback silencioso
+    }
+  };
 
   const handleSendInsistentPush = async () => {
     if (!task || !profile) return;
@@ -571,57 +607,294 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
               </div>
             )}
 
-            {/* Auditoria Compacta da Equipe (1 linha quando vazia) */}
+            {/* Auditoria da Equipe sob demanda (somente quando "Li e estou ciente" está ativo, para Admin/Master) */}
             {isSharedTask &&
+              task.forceRead &&
               (profile?.role === 'admin' || profile?.role === 'master') && (
-                <div className="pt-2 border-t border-slate-100">
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1">
-                      <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                <div className="pt-2.5 border-t border-slate-100 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 inline-flex items-center gap-1">
+                      <Users className="w-3.5 h-3.5 text-[#003399]" aria-hidden="true" />
                       <span>Auditoria da Equipe</span>
                     </span>
-                    <span className="text-[11px] font-semibold text-slate-400">
-                      {loadingAudit ? 'Carregando...' : `${auditEntries.length} interações`}
-                    </span>
+
+                    {!auditOpen ? (
+                      <button
+                        type="button"
+                        onClick={() => handleLoadAudit(false)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#003399] hover:bg-[#0044CC] text-white text-[11px] font-bold shadow-2xs transition cursor-pointer"
+                      >
+                        <Eye className="w-3 h-3" aria-hidden="true" />
+                        <span>Ver Auditoria</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleLoadAudit(true)}
+                        disabled={loadingAudit}
+                        aria-label="Atualizar auditoria"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${loadingAudit ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>Atualizar</span>
+                      </button>
+                    )}
                   </div>
 
-                  {auditEntries.length > 0 && (
-                    <div className="space-y-1 max-h-32 overflow-y-auto">
-                      {auditEntries.map((entry, idx) => (
-                        <div
-                          key={`${entry.uid || idx}`}
-                          className="flex items-center justify-between gap-2 text-xs px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/70"
-                        >
-                          <span className="font-semibold text-slate-700 truncate">
-                            {entry.userChapa ? `${entry.userChapa} • ` : ''}
-                            {entry.userName || entry.userEmail}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {entry.readAt && (
-                              <span className="px-1.5 py-0.2 rounded-sm bg-yellow-100 text-yellow-900 text-[10px] font-bold">
-                                Ciente
-                              </span>
-                            )}
-                            <span
-                              className={`px-1.5 py-0.2 rounded-sm text-[10px] font-bold ${
-                                entry.status === 'done'
-                                  ? 'bg-green-100 text-[#16A34A]'
-                                  : entry.status === 'rescheduled'
-                                  ? 'bg-orange-100 text-[#EA580C]'
-                                  : 'bg-slate-200 text-slate-600'
-                              }`}
-                            >
-                              {entry.status === 'done'
-                                ? 'Concluído'
-                                : entry.status === 'rescheduled'
-                                ? 'Reagendado'
-                                : 'Pendente'}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
+                  {auditOpen && loadingAudit && !auditReport && (
+                    <div className="flex items-center justify-center gap-2 py-4 rounded-xl bg-slate-50 border border-slate-200/70 text-xs text-slate-500">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#003399]" aria-hidden="true" />
+                      <span>Consultando impactados e ciências...</span>
                     </div>
                   )}
+
+                  {auditOpen && auditError && (
+                    <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                      {auditError}
+                    </div>
+                  )}
+
+                  {auditOpen && auditReport && (() => {
+                    const isStoreMode =
+                      auditViewMode === 'stores' && auditReport.scope !== 'store';
+                    const total = isStoreMode
+                      ? auditReport.totalStores
+                      : auditReport.totalPeople;
+                    const awareCount = isStoreMode
+                      ? auditReport.awareStoresCount
+                      : auditReport.awarePeopleCount;
+                    const pendingCount = isStoreMode
+                      ? auditReport.pendingStoresCount
+                      : auditReport.pendingPeopleCount;
+                    const pct = total > 0 ? Math.round((awareCount / total) * 100) : 0;
+
+                    const filteredStores = isStoreMode
+                      ? auditReport.stores.filter((s) =>
+                          auditFilter === 'pending' ? !s.isAware : s.isAware
+                        )
+                      : [];
+                    const filteredPeople = !isStoreMode
+                      ? auditReport.people.filter((p) =>
+                          auditFilter === 'pending' ? !p.isAware : p.isAware
+                        )
+                      : [];
+
+                    return (
+                      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                        {/* Resumo + Barra de Progresso */}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-extrabold text-slate-800">
+                              {awareCount} de {total}{' '}
+                              {isStoreMode ? 'lojas cientes' : 'pessoas cientes'}
+                            </span>
+                            <span className="font-extrabold text-[#003399]">{pct}%</span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                            <div
+                              className={`h-full transition-all duration-300 ${
+                                pct === 100 ? 'bg-[#16A34A]' : 'bg-[#003399]'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Filtros Rápidos: Não Ciente / Ciente + Alternador Lojas / Pessoas */}
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setAuditFilter('pending')}
+                              className={`px-2 py-1 rounded-md text-[11px] font-extrabold transition cursor-pointer ${
+                                auditFilter === 'pending'
+                                  ? 'bg-[#B91C1C] text-white shadow-2xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Não Ciente ({pendingCount})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAuditFilter('aware')}
+                              className={`px-2 py-1 rounded-md text-[11px] font-extrabold transition cursor-pointer ${
+                                auditFilter === 'aware'
+                                  ? 'bg-[#16A34A] text-white shadow-2xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Ciente ({awareCount})
+                            </button>
+                          </div>
+
+                          {auditReport.scope !== 'store' && auditReport.stores.length > 0 && (
+                            <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setAuditViewMode('stores')}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                                  auditViewMode === 'stores'
+                                    ? 'bg-[#003399] text-white'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                <Store className="w-3 h-3" aria-hidden="true" />
+                                <span>Lojas</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setAuditViewMode('people')}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                                  auditViewMode === 'people'
+                                    ? 'bg-[#003399] text-white'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                <Users className="w-3 h-3" aria-hidden="true" />
+                                <span>Pessoas</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Lista de Impactados */}
+                        <div className="space-y-1 max-h-48 overflow-y-auto pr-0.5">
+                          {isStoreMode ? (
+                            filteredStores.length > 0 ? (
+                              filteredStores.map((st) => (
+                                <div
+                                  key={st.storeCode}
+                                  className="flex items-center justify-between gap-2 text-xs px-2.5 py-1.5 rounded-lg bg-white border border-slate-200/80"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="font-bold text-slate-800 truncate">
+                                      {st.label}
+                                    </p>
+                                    {st.isAware && st.awareNames.length > 0 && (
+                                      <p className="text-[10px] text-slate-500 truncate">
+                                        {st.awareNames.join(', ')}
+                                        {st.latestReadAt
+                                          ? ` • ${new Intl.DateTimeFormat('pt-BR', {
+                                              day: '2-digit',
+                                              month: '2-digit',
+                                              hour: '2-digit',
+                                              minute: '2-digit',
+                                            }).format(st.latestReadAt)}`
+                                          : ''}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-sm text-[10px] font-extrabold shrink-0 ${
+                                      st.isAware
+                                        ? 'bg-green-100 text-[#16A34A]'
+                                        : 'bg-red-100 text-[#B91C1C]'
+                                    }`}
+                                  >
+                                    {st.isAware
+                                      ? st.totalPeople > 1
+                                        ? `Ciente (${st.awarePeople}/${st.totalPeople})`
+                                        : 'Ciente'
+                                      : 'Não Ciente'}
+                                  </span>
+                                </div>
+                              ))
+                            ) : (
+                              <p className="text-center text-xs text-slate-500 py-3">
+                                {auditFilter === 'pending'
+                                  ? 'Todas as lojas já confirmaram ciência!'
+                                  : 'Nenhuma loja confirmou ciência ainda.'}
+                              </p>
+                            )
+                          ) : filteredPeople.length > 0 ? (
+                            filteredPeople.map((p) => (
+                              <div
+                                key={p.email}
+                                className="flex items-center justify-between gap-2 text-xs px-2.5 py-1.5 rounded-lg bg-white border border-slate-200/80"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-bold text-slate-800 truncate">
+                                    {p.chapa ? `${p.chapa} • ` : ''}
+                                    {p.name}
+                                  </p>
+                                  <p className="text-[10px] text-slate-500 truncate">
+                                    {p.storeCode
+                                      ? `${p.storeCode}${p.storeName ? ` ${p.storeName}` : ''}`
+                                      : p.jobTitle || p.email}
+                                    {p.isAware && p.readAt
+                                      ? ` • ${new Intl.DateTimeFormat('pt-BR', {
+                                          day: '2-digit',
+                                          month: '2-digit',
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                        }).format(p.readAt)}`
+                                      : ''}
+                                  </p>
+                                </div>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-sm text-[10px] font-extrabold shrink-0 ${
+                                    p.isAware
+                                      ? 'bg-green-100 text-[#16A34A]'
+                                      : 'bg-red-100 text-[#B91C1C]'
+                                  }`}
+                                >
+                                  {p.isAware ? 'Ciente' : 'Não Ciente'}
+                                </span>
+                              </div>
+                            ))
+                          ) : (
+                            <p className="text-center text-xs text-slate-500 py-3">
+                              {auditFilter === 'pending'
+                                ? 'Todos os colaboradores já confirmaram ciência!'
+                                : 'Nenhum colaborador confirmou ciência ainda.'}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Barra de Encaminhamento / Cobrança Direta (WhatsApp, E-mail/Share, Copiar) */}
+                        <div className="pt-1.5 border-t border-slate-200/80 grid grid-cols-3 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleShareWhatsApp}
+                            className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-[#16A34A] hover:bg-green-700 text-white text-[11px] font-extrabold shadow-2xs transition cursor-pointer"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>WhatsApp</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleShareNativeOrEmail}
+                            className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-[#003399] hover:bg-[#0044CC] text-white text-[11px] font-extrabold shadow-2xs transition cursor-pointer"
+                          >
+                            <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>E-mail / Apps</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleCopyAudit}
+                            className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-extrabold transition cursor-pointer"
+                          >
+                            {copiedAudit ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-[#16A34A] shrink-0" aria-hidden="true" />
+                                <span className="text-[#16A34A]">Copiado!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Copiar</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
           </div>
