@@ -320,18 +320,23 @@ async function processScheduledPushesForProject(projectId: string) {
     ownerUid?: string;
     scopeLabel: string;
   }) => {
-    const triggers: Array<{ key: string; timeMs: number; prefix: string }> = [
-      { key: 'due', timeMs: params.dueMs, prefix: '⏰ No horário' },
-    ];
+    const triggers: Array<{ key: string; timeMs: number; prefix: string }> = [];
 
-    for (const rMs of params.remindersMs) {
-      const diffMin = Math.round((rMs - params.dueMs) / 60000);
-      if (Math.abs(diffMin) < 2) continue; // já coberto pelo trigger 'due'
-      const prefix =
-        diffMin < 0
-          ? `🔔 Em ${Math.abs(diffMin)} min`
-          : `⚠️ Atrasada (+${diffMin}m)`;
-      triggers.push({ key: `rem_${diffMin}`, timeMs: rMs, prefix });
+    if (params.remindersMs.length === 0) {
+      triggers.push({ key: 'due', timeMs: params.dueMs, prefix: '⏰ No horário' });
+    } else {
+      for (const rMs of params.remindersMs) {
+        const diffMin = Math.round((rMs - params.dueMs) / 60000);
+        if (Math.abs(diffMin) < 2) {
+          triggers.push({ key: 'due', timeMs: rMs, prefix: '⏰ No horário' });
+        } else {
+          const prefix =
+            diffMin < 0
+              ? `🔔 Em ${Math.abs(diffMin)} min`
+              : `⚠️ Atrasada (+${diffMin}m)`;
+          triggers.push({ key: `rem_${diffMin}`, timeMs: rMs, prefix });
+        }
+      }
     }
 
     for (const trg of triggers) {
@@ -402,6 +407,8 @@ async function processScheduledPushesForProject(projectId: string) {
     for (const tDoc of snap.docs) {
       const d = tDoc.data();
       if (d.isPerennial === true) continue;
+      // Só dispara notificação agendada se a flag notifyEnabled estiver ligada
+      if (d.notifyEnabled !== true) continue;
       const dueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
       if (!dueMs) continue;
       const remindersMs = Array.isArray(d.reminders)
@@ -441,15 +448,21 @@ async function processScheduledPushesForProject(projectId: string) {
     for (const tDoc of indSnap.docs) {
       const d = tDoc.data();
       if (d.isPerennial === true || d.status === 'done') continue;
+      if (d.notifyEnabled !== true) continue;
       const dueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
       if (!dueMs) continue;
+      const remindersMs = Array.isArray(d.reminders)
+        ? d.reminders
+            .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
+            .filter((ms: number) => ms > 0)
+        : [];
 
       await evaluateTaskTriggers({
         scope: 'individual',
         taskId: tDoc.id,
         title: String(d.title || 'Lembrete pessoal'),
         dueMs,
-        remindersMs: [],
+        remindersMs,
         forceRead: false,
         ownerUid: u.uid,
         scopeLabel: 'Minha Agenda (Eu)',

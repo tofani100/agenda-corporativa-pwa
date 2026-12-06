@@ -30,7 +30,7 @@ export interface TaskFormDraft {
   priority: TaskPriority;
   forceRead: boolean;
   isPerennial?: boolean;
-  notifyTeam?: boolean;
+  notifyEnabled?: boolean;
   reminderOffsetsMin: number[];
   attachments: AttachmentMeta[];
 }
@@ -53,6 +53,14 @@ function isoToDateTimeLocal(iso: string): string {
 }
 
 export function displayTaskToDraft(task: DisplayTask): TaskFormDraft {
+  const baseMs = task.baseDueDate.getTime();
+  const offsets = (task.reminders || []).map((r) => {
+    const diff = Math.round((r.getTime() - baseMs) / 60000);
+    if (diff <= -30) return -60;
+    if (diff >= 15) return 30;
+    return 0;
+  });
+  const uniqueOffsets = Array.from(new Set(offsets));
   return {
     id: task.id,
     targetTab: task.source,
@@ -63,7 +71,8 @@ export function displayTaskToDraft(task: DisplayTask): TaskFormDraft {
     priority: task.priority,
     forceRead: task.forceRead,
     isPerennial: Boolean(task.isPerennial),
-    reminderOffsetsMin: task.reminders.length > 0 ? [-60, 0] : [],
+    notifyEnabled: Boolean(task.notifyEnabled),
+    reminderOffsetsMin: uniqueOffsets.length > 0 ? uniqueOffsets : task.notifyEnabled ? [0] : [],
     attachments: task.attachments || [],
   };
 }
@@ -95,7 +104,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const [priority, setPriority] = useState<TaskPriority>('media');
   const [forceRead, setForceRead] = useState<boolean>(false);
   const [isPerennial, setIsPerennial] = useState<boolean>(false);
-  const [notifyTeam, setNotifyTeam] = useState<boolean>(false);
+  const [notifyEnabled, setNotifyEnabled] = useState<boolean>(false);
   const [reminderOffsets, setReminderOffsets] = useState<number[]>([]);
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
 
@@ -127,12 +136,14 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         canDemandForceReadAndInsistentReminders ? Boolean(initialDraft.forceRead) : false
       );
       setIsPerennial(Boolean(initialDraft.isPerennial));
-      setNotifyTeam(
-        !initialDraft.id &&
-          (allowedTab === 'ci' || allowedTab === 'group' || allowedTab === 'store')
-      );
+      const initialNotify = Boolean(initialDraft.notifyEnabled);
+      setNotifyEnabled(initialNotify);
       setReminderOffsets(
-        canDemandForceReadAndInsistentReminders ? initialDraft.reminderOffsetsMin || [] : []
+        initialNotify
+          ? initialDraft.reminderOffsetsMin && initialDraft.reminderOffsetsMin.length > 0
+            ? initialDraft.reminderOffsetsMin
+            : [0]
+          : []
       );
       setAttachments(initialDraft.attachments || []);
       setErrorMsg(null);
@@ -220,16 +231,12 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             ? forceRead
             : false,
         isPerennial,
-        notifyTeam:
-          !initialDraft?.id &&
-          (targetTab === 'ci' || targetTab === 'group' || targetTab === 'store')
-            ? notifyTeam
-            : false,
+        notifyEnabled,
         reminderOffsetsMin:
-          !isPerennial &&
-          (targetTab === 'ci' || targetTab === 'group' || targetTab === 'store') &&
-          canDemandForceReadAndInsistentReminders
-            ? reminderOffsets
+          notifyEnabled && !isPerennial
+            ? reminderOffsets.length > 0
+              ? reminderOffsets
+              : [0]
             : [],
         attachments,
       });
@@ -504,51 +511,68 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           />
         </div>
 
-        {/* Garantias de Execução p/ Gestores */}
-        {(targetTab === 'ci' || targetTab === 'group' || targetTab === 'store') &&
-          canDemandForceReadAndInsistentReminders && (
-          <div className="p-2.5 rounded-xl bg-amber-50/80 border border-[#FFCC00] space-y-2">
-            {!isEditing && (
-              <label
-                htmlFor="notify-team-push"
-                className="flex items-center gap-2 text-xs font-bold text-[#003399] cursor-pointer"
-              >
-                <input
-                  id="notify-team-push"
-                  type="checkbox"
-                  checked={notifyTeam}
-                  onChange={(e) => setNotifyTeam(e.target.checked)}
-                  className="w-4 h-4 accent-[#003399]"
-                />
-                <BellRing className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Notificar equipe por Push (mesmo com app fechado)</span>
-              </label>
-            )}
+        {/* Bloco Profissional de Notificações Push (disponível para todas as abas) */}
+        <div
+          className={`p-3 rounded-xl border transition-colors space-y-2.5 ${
+            notifyEnabled
+              ? 'bg-blue-50/70 border-blue-200'
+              : 'bg-[#F4F6F9] border-slate-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
             <label
-              htmlFor="force-read-check"
-              className="flex items-center gap-2 text-xs font-bold text-slate-900 cursor-pointer"
+              htmlFor="notify-enabled-switch"
+              className="flex items-center gap-2 cursor-pointer min-w-0"
             >
-              <input
-                id="force-read-check"
-                type="checkbox"
-                checked={forceRead}
-                onChange={(e) => setForceRead(e.target.checked)}
-                className="w-4 h-4 accent-[#003399]"
-              />
-              <Eye className="w-4 h-4 text-[#003399] shrink-0" aria-hidden="true" />
-              <span>Exigir confirmação "Li e estou ciente"</span>
+              <span
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                  notifyEnabled
+                    ? 'bg-[#003399] text-white'
+                    : 'bg-white border border-slate-200 text-slate-400'
+                }`}
+              >
+                <BellRing className="w-3.5 h-3.5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-slate-900 leading-tight">
+                  Gerar notificação Push
+                </p>
+                <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
+                  {notifyEnabled
+                    ? isPerennial
+                      ? 'Perene (sem prazo): envia aviso único ao publicar.'
+                      : 'Dispara somente no horário agendado (não envia ao salvar).'
+                    : 'Desativado — apenas registra na agenda sem alertas.'}
+                </p>
+              </div>
             </label>
 
-            <div>
-              <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1 mb-1">
-                <BellRing className="w-3 h-3 text-[#003399]" aria-hidden="true" />
-                Lembretes Insistentes Push (FCM):
+            <input
+              id="notify-enabled-switch"
+              type="checkbox"
+              {...({ switch: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+              checked={notifyEnabled}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setNotifyEnabled(next);
+                if (next && reminderOffsets.length === 0) {
+                  setReminderOffsets([0]);
+                }
+              }}
+              className="w-4 h-4 accent-[#003399] shrink-0"
+            />
+          </div>
+
+          {notifyEnabled && !isPerennial && (
+            <div className="pt-2 border-t border-blue-200/70">
+              <span className="block text-[11px] font-bold text-slate-700 mb-1.5">
+                Quando notificar:
               </span>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
                 {[
-                  { offset: -60, label: '1h antes' },
                   { offset: 0, label: 'No horário' },
-                  { offset: 30, label: 'Atraso (+30m)' },
+                  { offset: -60, label: '1h antes' },
+                  { offset: 30, label: 'Atraso +30m' },
                 ].map((item) => {
                   const active = reminderOffsets.includes(item.offset);
                   return (
@@ -556,10 +580,10 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                       key={item.offset}
                       type="button"
                       onClick={() => toggleReminderOffset(item.offset)}
-                      className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
                         active
-                          ? 'bg-[#003399] text-white border-[#003399]'
-                          : 'bg-white text-slate-700 border-slate-300'
+                          ? 'bg-[#003399] text-white border-[#003399] shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:border-blue-300'
                       }`}
                     >
                       {item.label}
@@ -568,8 +592,40 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                 })}
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
+
+        {/* Bloco Separado de Governança / Ciência Obrigatória (Gestores em CI's, GGL e LOJA) */}
+        {(targetTab === 'ci' || targetTab === 'group' || targetTab === 'store') &&
+          canDemandForceReadAndInsistentReminders && (
+            <label
+              htmlFor="force-read-check"
+              className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                forceRead
+                  ? 'bg-amber-50 border-[#FFCC00]'
+                  : 'bg-white border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Eye className="w-4 h-4 text-[#003399] shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-slate-900 leading-tight">
+                    Exigir confirmação "Li e estou ciente"
+                  </p>
+                  <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
+                    Fixa aviso amarelo no topo até o colaborador confirmar leitura.
+                  </p>
+                </div>
+              </div>
+              <input
+                id="force-read-check"
+                type="checkbox"
+                checked={forceRead}
+                onChange={(e) => setForceRead(e.target.checked)}
+                className="w-4 h-4 accent-[#003399] shrink-0"
+              />
+            </label>
+          )}
 
         {/* Upload de Múltiplos Anexos Leves */}
         <div>

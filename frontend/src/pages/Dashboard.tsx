@@ -235,6 +235,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: d.priority || 'media',
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
+          notifyEnabled: Boolean(d.notifyEnabled),
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
             : [],
@@ -276,6 +277,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: d.priority || 'media',
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
+          notifyEnabled: Boolean(d.notifyEnabled),
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
             : [],
@@ -319,6 +321,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: d.priority || 'media',
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
+          notifyEnabled: Boolean(d.notifyEnabled),
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
             : [],
@@ -379,6 +382,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: d.priority || 'media',
           status: d.status || 'pending',
           isPerennial: Boolean(d.isPerennial),
+          notifyEnabled: Boolean(d.notifyEnabled),
+          reminders: Array.isArray(d.reminders)
+            ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
+            : [],
           attachments: Array.isArray(d.attachments) ? d.attachments : [],
           completedAt: d.completedAt?.toDate ? d.completedAt.toDate() : null,
           createdAt: d.createdAt?.toDate ? d.createdAt.toDate() : new Date(),
@@ -406,6 +413,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         status: ov?.status || 'pending',
         forceRead: gt.forceRead,
         isPerennial: Boolean(gt.isPerennial),
+        notifyEnabled: Boolean(gt.notifyEnabled),
         readAt: ov?.readAt || null,
         completedAt: ov?.completedAt || null,
         reminders: gt.reminders,
@@ -436,6 +444,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         status: ov?.status || 'pending',
         forceRead: st.forceRead,
         isPerennial: Boolean(st.isPerennial),
+        notifyEnabled: Boolean(st.notifyEnabled),
         readAt: ov?.readAt || null,
         completedAt: ov?.completedAt || null,
         reminders: st.reminders,
@@ -460,9 +469,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
       status: it.status,
       forceRead: false,
       isPerennial: Boolean(it.isPerennial),
+      notifyEnabled: Boolean(it.notifyEnabled),
       readAt: null,
       completedAt: it.completedAt || null,
-      reminders: [],
+      reminders: it.reminders || [],
       attachments: it.attachments,
       isOverridden: Boolean(it.customDueDate),
     }));
@@ -485,6 +495,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         status: ov?.status || 'pending',
         forceRead: ct.forceRead,
         isPerennial: Boolean(ct.isPerennial),
+        notifyEnabled: Boolean(ct.notifyEnabled),
         readAt: ov?.readAt || null,
         completedAt: ov?.completedAt || null,
         reminders: ct.reminders,
@@ -794,6 +805,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           updatedAt: serverTimestamp(),
@@ -808,6 +820,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           createdBy: profile.uid,
@@ -817,15 +830,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
         setActiveTab('ci');
-        if (draft.notifyTeam && profile.groupId) {
+        // Tarefas com data futura notificam SOMENTE no horário agendado (via Cloud Scheduler).
+        // Apenas tarefas Perenes (sem data/horário) disparam aviso único ao publicar quando notifyEnabled = true.
+        if (draft.isPerennial && draft.notifyEnabled && profile.groupId) {
           dispatchWebPushToScope({
             scope: 'ci',
             groupId: profile.groupId,
-            title: `📢 Novo CI • ${profile.groupId}`,
+            title: `📢 Novo CI Fixo • ${profile.groupId}`,
             body: draft.title,
             taskId: createdRef.id,
             forceRead: draft.forceRead,
-            triggerLabel: 'new_ci',
+            triggerLabel: 'new_perennial_ci',
           }).catch(() => {});
         }
       }
@@ -842,6 +857,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           updatedAt: serverTimestamp(),
@@ -856,6 +872,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           createdBy: profile.uid,
@@ -865,15 +882,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
         setActiveTab('group');
-        if (draft.notifyTeam && profile.groupId) {
+        if (draft.isPerennial && draft.notifyEnabled && profile.groupId) {
           dispatchWebPushToScope({
             scope: 'group',
             groupId: profile.groupId,
-            title: `📌 Nova Tarefa • ${profile.groupId}`,
+            title: `📌 Aviso Fixo • ${profile.groupId}`,
             body: draft.title,
             taskId: createdRef.id,
             forceRead: draft.forceRead,
-            triggerLabel: 'new_group_task',
+            triggerLabel: 'new_perennial_group',
           }).catch(() => {});
         }
       }
@@ -890,6 +907,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           updatedAt: serverTimestamp(),
@@ -906,6 +924,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
           createdBy: profile.uid,
@@ -915,16 +934,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
         setActiveTab('store');
-        if (draft.notifyTeam && activeStoreCode) {
+        if (draft.isPerennial && draft.notifyEnabled && activeStoreCode) {
           dispatchWebPushToScope({
             scope: 'store',
             groupId: activeStoreGroupId || profile.groupId || '',
             storeCode: activeStoreCode,
-            title: `🏪 Loja ${activeStoreCode} • Nova Tarefa`,
+            title: `🏪 Loja ${activeStoreCode} • Aviso Fixo`,
             body: draft.title,
             taskId: createdRef.id,
             forceRead: draft.forceRead,
-            triggerLabel: 'new_store_task',
+            triggerLabel: 'new_perennial_store',
           }).catch(() => {});
         }
       }
@@ -939,6 +958,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         dueDate: dueTs,
         priority: draft.priority,
         isPerennial: Boolean(draft.isPerennial),
+        notifyEnabled: Boolean(draft.notifyEnabled),
+        reminders: reminderTimestamps,
         attachments: draft.attachments,
         updatedAt: serverTimestamp(),
       });
@@ -953,6 +974,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         priority: draft.priority,
         status: 'pending',
         isPerennial: Boolean(draft.isPerennial),
+        notifyEnabled: Boolean(draft.notifyEnabled),
+        reminders: reminderTimestamps,
         attachments: draft.attachments,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),

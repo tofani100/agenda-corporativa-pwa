@@ -237,11 +237,11 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
         <>
           {/* Cabeçalho Compacto Preenchendo 100% da Largura */}
           <div
-            className={`px-3.5 py-2.5 text-white shrink-0 safe-top ${
+            className={`px-3.5 py-2 text-white shrink-0 safe-top ${
               isGroupGlobalContext ? 'bg-[#B91C1C]' : 'bg-[#003399]'
             }`}
           >
-            <div className="flex items-center justify-between gap-2 mb-1.5">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-white/15 whitespace-nowrap">
                   {task.source === 'ci'
@@ -296,12 +296,15 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 </button>
               </form>
             </div>
+          </div>
 
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+          {/* Faixa de Destaque do Título em Amarelo */}
+          <div className="px-3.5 py-2.5 bg-[#FFCC00] text-[#003399] shrink-0 border-b border-amber-400/60">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-[#003399] flex items-center justify-center shrink-0 shadow-2xs">
                 <DynamicTaskIcon name={task.icon} className="w-4 h-4 text-[#FFCC00]" />
               </div>
-              <h1 id={titleId} className="text-sm sm:text-base font-extrabold leading-tight">
+              <h1 id={titleId} className="text-sm sm:text-base font-extrabold leading-tight text-[#003399]">
                 {task.title}
               </h1>
             </div>
