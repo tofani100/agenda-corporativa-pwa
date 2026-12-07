@@ -201,3 +201,36 @@ export interface AiSmartFilter {
   searchKeywords: string[];
   explanation: string;
 }
+
+export type StructuralChecklistStatus = '' | 'ok' | 'atencao' | 'critico';
+
+export interface StructuralChecklistItem {
+  id: string;
+  question: string;
+  answer: string;
+  status: StructuralChecklistStatus;
+}
+
+export interface VisitCommitmentItem {
+  id: string;
+  text: string;
+  done: boolean;
+  createdAt: string; // ISO string
+  doneAt: string | null;
+}
+
+export interface StoreVisit {
+  id: string;
+  storeCode: string;
+  storeName: string;
+  groupId: string;
+  visitDate: Date;
+  freeNotes: string;
+  structuralChecklist: StructuralChecklistItem[];
+  commitments: VisitCommitmentItem[];
+  createdBy: string;
+  createdByName: string;
+  createdByEmail: string;
+  createdAt: Date;
+  updatedAt?: Date | null;
+}

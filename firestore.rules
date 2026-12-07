@@ -193,6 +193,22 @@ rules_version = '2';
 //       - createdAt: timestamp (optional on legacy, immutable once set)
 //       - updatedAt: timestamp | null (optional)
 //
+// 11. Collection: /store_visits/{visitId}
+//     Document ID: auto-generated or UUID visitId (Registro de Visitas em Loja)
+//     Fields:
+//       - storeCode: string (required, 1..20 chars, immutable)
+//       - storeName: string | null (optional, <= 150 chars)
+//       - groupId: string (required, 1..100 chars, immutable)
+//       - visitDate: timestamp (required)
+//       - freeNotes: string | null (optional, <= 20000 chars)
+//       - structuralChecklist: list | null (optional, <= 30 items)
+//       - commitments: list | null (optional, <= 50 items)
+//       - createdBy: string (required, 1..128 chars, must match request.auth.uid on create, immutable)
+//       - createdByName: string | null (optional, <= 150 chars)
+//       - createdByEmail: string | null (optional, <= 254 chars)
+//       - createdAt: timestamp (required, immutable)
+//       - updatedAt: timestamp | null (optional)
+//
 // NOTE: Raw file storage in Firestore is strictly prohibited per PRD Section 5.
 // ===============================================================
 
@@ -773,6 +789,33 @@ service cloud.firestore {
         );
     }
 
+    function isValidStoreVisit(data) {
+      return hasRequiredFields(data, ['storeCode', 'groupId', 'visitDate', 'createdBy', 'createdAt'])
+        && hasOnlyAllowedFields(data, [
+          'storeCode', 'storeName', 'groupId', 'visitDate', 'freeNotes',
+          'structuralChecklist', 'commitments', 'createdBy', 'createdByName',
+          'createdByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.storeCode is string && data.storeCode.size() >= 1 && data.storeCode.size() <= 20
+        && isOptionalString(data, 'storeName', 150)
+        && data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 100
+        && data.visitDate is timestamp
+        && isOptionalString(data, 'freeNotes', 20000)
+        && (!('structuralChecklist' in data) || data.structuralChecklist == null || (data.structuralChecklist is list && data.structuralChecklist.size() <= 30))
+        && (!('commitments' in data) || data.commitments == null || (data.commitments is list && data.commitments.size() <= 50))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && isOptionalString(data, 'createdByName', 150)
+        && isOptionalString(data, 'createdByEmail', 254)
+        && data.createdAt is timestamp
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function canAccessStoreVisitGroup(groupId) {
+      return isMaster()
+        || isRegionalDirectorInGroup(groupId)
+        || isAdminInGroup(groupId);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -979,6 +1022,22 @@ service cloud.firestore {
       allow delete: if isMaster()
         || isAdminInStore(resource.data.storeCode)
         || isRegionalDirectorInGroup(resource.data.get('groupId', ''));
+    }
+
+    // Registro de Visitas em Loja (acesso restrito a Master, Diretor Regional do GGL e Admin do GGL)
+    match /store_visits/{visitId} {
+      allow read: if canAccessStoreVisitGroup(resource.data.get('groupId', ''));
+      allow create: if canAccessStoreVisitGroup(request.resource.data.get('groupId', ''))
+        && isValidStoreVisit(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && (!('createdByEmail' in request.resource.data) || request.resource.data.createdByEmail == null || request.resource.data.createdByEmail == '' || request.resource.data.createdByEmail.lower() == authEmail());
+      allow update: if canAccessStoreVisitGroup(resource.data.get('groupId', ''))
+        && isValidStoreVisit(request.resource.data)
+        && isImmutableField('storeCode')
+        && isImmutableField('groupId')
+        && isImmutableField('createdBy')
+        && isImmutableField('createdAt');
+      allow delete: if canAccessStoreVisitGroup(resource.data.get('groupId', ''));
     }
   }
 }

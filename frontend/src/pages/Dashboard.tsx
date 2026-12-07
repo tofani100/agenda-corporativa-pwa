@@ -57,6 +57,7 @@ import {
 } from '../components/TaskFormModal';
 import { AttachmentViewer } from '../components/AttachmentViewer';
 import { AiAssistantModal } from '../components/AiAssistantModal';
+import { RegionalStoreVisitPanel } from '../components/RegionalStoreVisitPanel';
 
 interface DashboardProps {
   selectedDate: Date;
@@ -1235,7 +1236,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             >
               <Store className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="whitespace-nowrap">LOJA</span>
-              {storeDayPendingCount > 0 && (
+              {!canSwitchStore && storeDayPendingCount > 0 && (
                 <span
                   className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[9px] sm:text-[10px] font-black shrink-0 ${
                     activeTab === 'store'
@@ -1314,7 +1315,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   }`}
             </span>
           )}
-          <span className="shrink-0">{visibleTasks.length} item(ns)</span>
+          {!(activeTab === 'store' && canSwitchStore && !activeSmartFilter) && (
+            <span className="shrink-0">{visibleTasks.length} item(ns)</span>
+          )}
         </div>
 
         {/* Barra de Filtro Inteligente IA ativo */}
@@ -1335,8 +1338,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         )}
 
-        {/* Lista Compacta de Alta Densidade (~52px por linha) */}
-        {visibleTasks.length === 0 ? (
+        {/* Painel Exclusivo de Visita Regional (Diretor Regional e Master na aba LOJA) */}
+        {activeTab === 'store' && canSwitchStore && !activeSmartFilter && profile ? (
+          activeStoreCode ? (
+            <RegionalStoreVisitPanel
+              storeCode={activeStoreCode}
+              storeName={activeStoreName}
+              groupId={
+                availableStores.find((s) => s.code === activeStoreCode)?.groupId ||
+                profile.groupId ||
+                ''
+              }
+              profile={profile}
+            />
+          ) : (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-500">
+              Selecione uma loja acima para registrar ou consultar visitas regionais.
+            </div>
+          )
+        ) : /* Lista Compacta de Alta Densidade (~52px por linha) */
+        visibleTasks.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-2.5">
             <div className="w-11 h-11 rounded-2xl bg-blue-50 text-[#003399] flex items-center justify-center mx-auto">
               {activeSmartFilter ? (
@@ -1376,7 +1397,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         )}
       </main>
 
-      {/* Botões Flutuantes Compactos */}
+      {/* Botões Flutuantes Compactos (ocultos no Painel de Visita Regional para não sobrepor WhatsApp/E-mail) */}
+      {!(activeTab === 'store' && canSwitchStore && !activeSmartFilter) && (
       <div
         style={{ bottom: 'max(0.75rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem))' }}
         className="fixed right-3 z-20 flex items-center gap-1.5"
@@ -1407,6 +1429,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <span>IA / Voz</span>
         </button>
       </div>
+      )}
 
       {/* Modal Assistente IA */}
       <AiModalController
