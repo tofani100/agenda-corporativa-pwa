@@ -17,6 +17,7 @@ import {
   Save,
   Clock,
   Pencil,
+  Sparkles,
 } from 'lucide-react';
 import {
   StoreVisit,
@@ -32,9 +33,10 @@ import {
   deleteStoreVisit,
   fetchStoreVisits,
   formatStoreVisitReportText,
+  polishVisitText,
   updateStoreVisit,
 } from '../services/storeVisitService';
-import { useSpeechToText } from '../hooks/useSpeechToText';
+import { mergeSpeechText, useSpeechToText } from '../hooks/useSpeechToText';
 
 interface RegionalStoreVisitPanelProps {
   storeCode: string;
@@ -69,6 +71,7 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [confirmingDelete, setConfirmingDelete] = useState<boolean>(false);
   const [copiedReport, setCopiedReport] = useState<boolean>(false);
+  const [polishingTarget, setPolishingTarget] = useState<'notes' | 'commitments' | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Estado local editável da visita selecionada
@@ -271,12 +274,28 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
   const handleToggleFreeVoice = () => {
     startListening('free_notes', (chunk) => {
       setFreeNotes((prev) => {
-        const sep = prev.trim().length > 0 && !prev.endsWith('\n') ? ' ' : '';
-        const updated = `${prev}${sep}${chunk}`;
-        scheduleAutoSave({ freeNotes: updated });
+        const updated = mergeSpeechText(prev, chunk);
+        if (updated !== prev) {
+          scheduleAutoSave({ freeNotes: updated });
+        }
         return updated;
       });
     });
+  };
+
+  const handlePolishFreeNotes = async () => {
+    if (!selectedVisit || !freeNotes.trim() || polishingTarget) return;
+    stopListening();
+    setPolishingTarget('notes');
+    try {
+      const polished = await polishVisitText(freeNotes, 'notes', storeLabel);
+      setFreeNotes(polished);
+      await persistVisitPatch(selectedVisit.id, { freeNotes: polished });
+    } catch (err) {
+      console.error('[Polish Notes]:', err);
+    } finally {
+      setPolishingTarget(null);
+    }
   };
 
   // --- Handlers Tópico 2: Checklist Estrutural ---
@@ -306,8 +325,7 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
       setStructural((prev) => {
         const next = prev.map((item) => {
           if (item.id !== id) return item;
-          const sep = item.answer.trim().length > 0 ? ' ' : '';
-          return { ...item, answer: `${item.answer}${sep}${chunk}` };
+          return { ...item, answer: mergeSpeechText(item.answer, chunk) };
         });
         scheduleAutoSave({ structuralChecklist: next });
         return next;
@@ -334,11 +352,22 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
   // --- Handlers Tópico 3: Compromissos ---
   const handleToggleCommitmentVoice = () => {
     startListening('new_commitment', (chunk) => {
-      setNewCommitmentText((prev) => {
-        const sep = prev.trim().length > 0 && !prev.endsWith('\n') ? ' ' : '';
-        return `${prev}${sep}${chunk}`;
-      });
+      setNewCommitmentText((prev) => mergeSpeechText(prev, chunk));
     });
+  };
+
+  const handlePolishCommitmentInput = async () => {
+    if (!newCommitmentText.trim() || polishingTarget) return;
+    stopListening();
+    setPolishingTarget('commitments');
+    try {
+      const polished = await polishVisitText(newCommitmentText, 'commitments', storeLabel);
+      setNewCommitmentText(polished);
+    } catch (err) {
+      console.error('[Polish Commitments]:', err);
+    } finally {
+      setPolishingTarget(null);
+    }
   };
 
   const handleAddCommitments = () => {
@@ -632,29 +661,48 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
                   </p>
                 </div>
 
-                {speechSupported && (
-                  <button
-                    type="button"
-                    onClick={handleToggleFreeVoice}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold shadow-2xs transition cursor-pointer shrink-0 ${
-                      listeningTarget === 'free_notes'
-                        ? 'bg-[#B91C1C] text-white animate-pulse'
-                        : 'bg-[#FFCC00] hover:brightness-95 text-[#003399]'
-                    }`}
-                  >
-                    {listeningTarget === 'free_notes' ? (
-                      <>
-                        <MicOff className="w-4 h-4" aria-hidden="true" />
-                        <span>Parar Ditado</span>
-                      </>
-                    ) : (
-                      <>
-                        <Mic className="w-4 h-4" aria-hidden="true" />
-                        <span>Ditar por Voz</span>
-                      </>
-                    )}
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {speechSupported && (
+                    <button
+                      type="button"
+                      onClick={handleToggleFreeVoice}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold shadow-2xs transition cursor-pointer shrink-0 ${
+                        listeningTarget === 'free_notes'
+                          ? 'bg-[#B91C1C] text-white animate-pulse'
+                          : 'bg-[#FFCC00] hover:brightness-95 text-[#003399]'
+                      }`}
+                    >
+                      {listeningTarget === 'free_notes' ? (
+                        <>
+                          <MicOff className="w-4 h-4" aria-hidden="true" />
+                          <span>Parar Ditado</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-4 h-4" aria-hidden="true" />
+                          <span>Ditar por Voz</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {freeNotes.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handlePolishFreeNotes}
+                      disabled={polishingTarget === 'notes'}
+                      title="Corrigir ortografia, acentuação e pontuação em Português (BR) profissional"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#003399] text-xs font-extrabold transition cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      {polishingTarget === 'notes' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>{polishingTarget === 'notes' ? 'Revisando...' : 'Revisar PT-BR'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {listeningTarget === 'free_notes' && (
@@ -834,29 +882,47 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
                   </p>
                 </div>
 
-                {speechSupported && (
-                  <button
-                    type="button"
-                    onClick={handleToggleCommitmentVoice}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer shrink-0 ${
-                      listeningTarget === 'new_commitment'
-                        ? 'bg-[#B91C1C] text-white animate-pulse'
-                        : 'bg-[#FFCC00] hover:brightness-95 text-[#003399]'
-                    }`}
-                  >
-                    {listeningTarget === 'new_commitment' ? (
-                      <>
-                        <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Parar</span>
-                      </>
-                    ) : (
-                      <>
-                        <Mic className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Ditar</span>
-                      </>
-                    )}
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {speechSupported && (
+                    <button
+                      type="button"
+                      onClick={handleToggleCommitmentVoice}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer shrink-0 ${
+                        listeningTarget === 'new_commitment'
+                          ? 'bg-[#B91C1C] text-white animate-pulse'
+                          : 'bg-[#FFCC00] hover:brightness-95 text-[#003399]'
+                      }`}
+                    >
+                      {listeningTarget === 'new_commitment' ? (
+                        <>
+                          <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Parar</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Ditar</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {newCommitmentText.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handlePolishCommitmentInput}
+                      disabled={polishingTarget === 'commitments'}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#003399] text-xs font-extrabold transition cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      {polishingTarget === 'commitments' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>Revisar PT-BR</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {listeningTarget === 'new_commitment' && interimText && (

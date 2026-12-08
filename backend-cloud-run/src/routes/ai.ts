@@ -333,3 +333,94 @@ Pedido: "${query.trim()}"`;
     data: fallbackSmartFilter(query),
   });
 });
+
+function fallbackPolishPtBr(raw: string): string {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => {
+      const words = line.trim().split(/\s+/).filter(Boolean);
+      const deduped: string[] = [];
+      for (const w of words) {
+        const prev = deduped[deduped.length - 1];
+        if (prev && prev.toLowerCase() === w.toLowerCase()) continue;
+        deduped.push(w);
+      }
+      const joined = deduped.join(' ');
+      if (!joined) return '';
+      return joined.charAt(0).toUpperCase() + joined.slice(1);
+    })
+    .filter(Boolean);
+  return lines.join('\n');
+}
+
+/**
+ * POST /api/ai/polish-text
+ * Revisa e corrige anotações ditadas por voz em Português do Brasil profissional
+ * (pontuação, ortografia, acentuação, remoção de palavras dobradas), sem inventar informações.
+ */
+aiRouter.post('/polish-text', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const text = String(req.body?.text || '').trim();
+  const mode = String(req.body?.mode || 'notes'); // 'notes' | 'commitments'
+  const storeLabel = String(req.body?.storeLabel || '').trim();
+
+  if (!text) {
+    res.status(400).json({ error: 'Texto vazio para revisão.' });
+    return;
+  }
+
+  const trimmed = text.slice(0, 12000);
+
+  try {
+    const ai = getGenAiClient();
+    const styleInstruction =
+      mode === 'commitments'
+        ? 'Organize como lista de compromissos objetivos, um compromisso por linha (sem numeração ou marcadores extras), prontos para cobrança na próxima visita.'
+        : 'Organize em parágrafos claros e objetivos (ou tópicos curtos quando houver vários assuntos), com tom executivo e profissional.';
+
+    const prompt = `Você é um revisor corporativo especialista em Português do Brasil (PT-BR) do varejo (Pernambucanas).
+Revise a anotação abaixo, que foi capturada por ditado de voz durante uma visita regional${
+      storeLabel ? ` na loja "${storeLabel}"` : ''
+    }.
+
+Regras obrigatórias:
+1. Corrija ortografia, acentuação, concordância verbal/nominal, pontuação e letras maiúsculas (inclusive nomes próprios, cidades e lojas).
+2. Elimine palavras dobradas, gaguejos ou repetições acidentais causadas pelo reconhecimento de voz.
+3. NÃO invente fatos, números ou informações que não estejam no texto original.
+4. Mantenha 100% do sentido original do Diretor Regional.
+5. ${styleInstruction}
+6. Retorne APENAS o texto revisado final, sem comentários introdutórios nem aspas.
+
+Texto original:
+"""
+${trimmed}
+"""`;
+
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt,
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Gemini polish timeout')), 9500)
+      ),
+    ]);
+
+    const polished = (response.text || '').trim();
+    if (polished) {
+      res.json({
+        success: true,
+        engine: 'gemini-2.5-flash',
+        polishedText: polished,
+      });
+      return;
+    }
+  } catch (err: any) {
+    console.warn('[AI polish-text fallback]:', err?.message);
+  }
+
+  res.json({
+    success: true,
+    engine: 'local-fallback',
+    polishedText: fallbackPolishPtBr(trimmed),
+  });
+});

@@ -11,7 +11,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { auth, db } from './firebase';
 import {
   StoreVisit,
   StructuralChecklistItem,
@@ -246,4 +246,36 @@ export function formatStoreVisitReportText(visit: StoreVisit): string {
   }
 
   return lines.join('\n').trim();
+}
+
+export async function polishVisitText(
+  text: string,
+  mode: 'notes' | 'commitments',
+  storeLabel: string
+): Promise<string> {
+  const clean = text.trim();
+  if (!clean) return text;
+
+  const cloudRunBase = (import.meta.env.VITE_CLOUD_RUN_URL || '').replace(/\/+$/, '');
+  if (!cloudRunBase || !auth.currentUser) {
+    return clean;
+  }
+
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch(`${cloudRunBase}/api/ai/polish-text`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ text: clean, mode, storeLabel }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const json = await res.json();
+  return typeof json?.polishedText === 'string' && json.polishedText.trim()
+    ? json.polishedText.trim()
+    : clean;
 }
