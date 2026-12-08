@@ -1031,6 +1031,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
     else if (parsed.targetTab === 'group' && canCreateGroupTask) tab = 'group';
     else if (parsed.targetTab === 'store' && canCreateStoreTask) tab = 'store';
 
+    const wantsNotify = Boolean(parsed.notifyEnabled);
+    const offsets =
+      wantsNotify && parsed.reminderOffsetsMin && parsed.reminderOffsetsMin.length > 0
+        ? parsed.reminderOffsetsMin
+        : wantsNotify
+        ? [0]
+        : [];
+
     setFormDraft({
       targetTab: tab,
       title: parsed.title,
@@ -1039,7 +1047,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
       dueDateIso: parsed.dueDate,
       priority: parsed.priority,
       forceRead: Boolean(parsed.forceRead),
-      reminderOffsetsMin: parsed.priority === 'alta' ? [-60, 0] : [],
+      notifyEnabled: wantsNotify,
+      reminderOffsetsMin: offsets,
       attachments: [],
     });
     setFormOpen(true);

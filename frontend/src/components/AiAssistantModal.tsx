@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { AiParsedTask, AiSmartFilter } from '../types';
 import { buildSmartFilterWithAi, parseTaskWithAi } from '../services/aiService';
+import { mergeSpeechText, useSpeechToText } from '../hooks/useSpeechToText';
 
 interface AiAssistantModalProps {
   open: boolean;
@@ -35,10 +36,18 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
 
   const [mode, setMode] = useState<'create' | 'filter'>(initialMode);
   const [inputText, setInputText] = useState<string>('');
-  const [listening, setListening] = useState<boolean>(false);
   const [processing, setProcessing] = useState<boolean>(false);
   const [statusHint, setStatusHint] = useState<string | null>(null);
-  const recognitionRef = useRef<any>(null);
+
+  const {
+    supported: speechSupported,
+    listeningTarget,
+    interimText,
+    error: speechError,
+    startListening,
+    stopListening,
+  } = useSpeechToText();
+  const listening = listeningTarget === 'ai_prompt';
 
   useEffect(() => {
     setMode(initialMode);
@@ -54,17 +63,10 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
         dialog.showModal();
       }
     } else if (dialog.open) {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {
-          // ignore
-        }
-      }
-      setListening(false);
+      stopListening();
       dialog.close();
     }
-  }, [open]);
+  }, [open, stopListening]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -72,7 +74,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
 
     const handleClose = () => {
       dialog.returnValue = '';
-      setListening(false);
+      stopListening();
       onClose();
     };
     dialog.addEventListener('close', handleClose);
@@ -96,54 +98,26 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
       dialog.removeEventListener('close', handleClose);
       if (handleBackdropClick) dialog.removeEventListener('click', handleBackdropClick);
     };
-  }, [onClose]);
+  }, [onClose, stopListening]);
 
   const toggleVoiceInput = () => {
-    const SpeechRec =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-    if (!SpeechRec) {
+    if (!speechSupported) {
       setStatusHint(
         'Reconhecimento de voz nativo indisponível neste navegador; digite seu pedido abaixo.'
       );
       return;
     }
 
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
+    if (listening) {
+      stopListening();
+      setStatusHint(null);
       return;
     }
 
-    const rec = new SpeechRec();
-    rec.lang = 'pt-BR';
-    rec.interimResults = true;
-    rec.continuous = false;
-
-    rec.onstart = () => {
-      setListening(true);
-      setStatusHint('Ouvindo... fale normalmente no chão de loja.');
-    };
-
-    rec.onresult = (event: any) => {
-      let transcript = '';
-      for (let i = 0; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript;
-      }
-      setInputText(transcript);
-    };
-
-    rec.onerror = () => {
-      setListening(false);
-      setStatusHint('Não foi possível capturar o áudio. Verifique a permissão do microfone.');
-    };
-
-    rec.onend = () => {
-      setListening(false);
-    };
-
-    recognitionRef.current = rec;
-    rec.start();
+    setStatusHint(null);
+    startListening('ai_prompt', (chunk) => {
+      setInputText((prev) => mergeSpeechText(prev, chunk));
+    });
   };
 
   // IME-safe Enter-to-submit (Modern Web Guidance: ime-safe-enter-submit)
@@ -159,6 +133,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    stopListening();
     if (!inputText.trim() || processing) return;
 
     setProcessing(true);
@@ -309,9 +284,20 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
             ))}
           </div>
 
-          {statusHint && (
+          {listening && (
+            <div className="px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs text-[#B91C1C] font-semibold flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#B91C1C] animate-ping shrink-0" />
+              <span className="truncate">
+                {interimText
+                  ? `Ouvindo: "${interimText}"`
+                  : 'Microfone ativo — fale continuamente e toque em Gerar Tarefa quando concluir.'}
+              </span>
+            </div>
+          )}
+
+          {(statusHint || speechError) && (
             <p className="text-xs font-medium text-[#003399] bg-blue-50 px-3 py-1.5 rounded-lg">
-              {statusHint}
+              {statusHint || speechError}
             </p>
           )}
 

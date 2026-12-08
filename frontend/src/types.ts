@@ -190,6 +190,8 @@ export interface AiParsedTask {
   targetTab: TaskTab;
   suggestedIcon: string;
   forceRead?: boolean;
+  notifyEnabled?: boolean;
+  reminderOffsetsMin?: number[];
 }
 
 export interface AiSmartFilter {

@@ -10,6 +10,18 @@ function normalize(str: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
+function toLocalIsoWithOffset(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const offsetMin = -d.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const abs = Math.abs(offsetMin);
+  const oh = pad(Math.floor(abs / 60));
+  const om = pad(abs % 60);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}:00${sign}${oh}:${om}`;
+}
+
 function localParseTaskFallback(text: string): AiParsedTask {
   const now = new Date();
   const due = new Date(now);
@@ -19,13 +31,15 @@ function localParseTaskFallback(text: string): AiParsedTask {
   else if (n.includes('amanha')) due.setDate(due.getDate() + 1);
 
   const timeMatch = n.match(/(?:as|a|\b)(\d{1,2})(?:h|:)(\d{2})?\b/);
+  let explicitTimeLabel = '';
   if (timeMatch) {
-    due.setHours(
-      Math.min(23, parseInt(timeMatch[1], 10)),
-      timeMatch[2] ? Math.min(59, parseInt(timeMatch[2], 10)) : 0,
-      0,
-      0
-    );
+    let h = Math.min(23, parseInt(timeMatch[1], 10));
+    const m = timeMatch[2] ? Math.min(59, parseInt(timeMatch[2], 10)) : 0;
+    if (h >= 1 && h <= 11 && (n.includes('da tarde') || n.includes('da noite'))) {
+      h += 12;
+    }
+    due.setHours(h, m, 0, 0);
+    explicitTimeLabel = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   } else {
     due.setHours(Math.min(22, due.getHours() + 1), 0, 0, 0);
   }
@@ -35,7 +49,25 @@ function localParseTaskFallback(text: string): AiParsedTask {
   else if (n.includes('baixa') || n.includes('sem pressa')) priority = 'baixa';
 
   const isGroup =
-    n.includes('grupo') || n.includes('equipe') || n.includes('loja') || n.includes('todos');
+    n.includes('grupo') || n.includes('equipe') || n.includes('loja toda') || n.includes('todos');
+
+  const wantsOneHourBefore =
+    /\b(1|uma)\s*(h|hora)\s*antes\b/.test(n) || n.includes('1h antes');
+  const wantsOnTime = n.includes('no horario') || n.includes('na hora');
+  const wantsOverdue = n.includes('atraso') || n.includes('30 min');
+  const notifyEnabled =
+    wantsOneHourBefore ||
+    wantsOnTime ||
+    wantsOverdue ||
+    /\b(lembre|lembrar|lembrete|notifica|notifique|avise|avisar|alerta|push)\b/.test(n);
+
+  const reminderOffsetsMin: number[] = [];
+  if (notifyEnabled) {
+    if (wantsOneHourBefore) reminderOffsetsMin.push(-60);
+    if (wantsOnTime) reminderOffsetsMin.push(0);
+    if (wantsOverdue) reminderOffsetsMin.push(30);
+    if (reminderOffsetsMin.length === 0) reminderOffsetsMin.push(0);
+  }
 
   let suggestedIcon = 'ClipboardCheck';
   if (n.includes('prec') || n.includes('etiqueta') || n.includes('cartaz')) suggestedIcon = 'Tag';
@@ -45,21 +77,36 @@ function localParseTaskFallback(text: string): AiParsedTask {
   else if (n.includes('aviso') || n.includes('avisar')) suggestedIcon = 'Megaphone';
   else if (n.includes('lar') || n.includes('setor') || n.includes('vitrine')) suggestedIcon = 'Store';
 
-  const cleaned = text
-    .replace(/^(amanh[ãa]|hoje)\s*/i, '')
-    .replace(/^[àa]s?\s*\d{1,2}(?:h|:)\d{0,2}\s*/i, '')
-    .replace(/\s*(e\s+)?avisar todo o grupo.*$/i, '')
-    .replace(/\s*com prioridade (alta|m[eé]dia|baixa).*$/i, '')
+  let cleaned = text
+    .replace(/\b(me\s+)?(lembre|lembra|avise|avisa|notifique|notifica)(\s+de)?(\s+que)?\b/gi, ' ')
+    .replace(/\b(envie|enviar|mande|mandar|gere|gerar)\s+(uma\s+)?(notifica[çc][ãa]o|alerta|lembrete|push)(\s+para\s+mim|\s+pra\s+mim)?\b/gi, ' ')
+    .replace(/\b(uma|1)\s*(h|hora)\s*antes\b/gi, ' ')
+    .replace(/\b(no\s+hor[áa]rio|na\s+hora)\b/gi, ' ')
+    .replace(/\b(depois\s+de\s+amanh[ãa]|amanh[ãa]|hoje)\b/gi, ' ')
+    .replace(/\b(eu\s+tenho|tenho\s+que|preciso\s+de|preciso)\b/gi, ' ')
+    .replace(/\b[àa]s?\s*\d{1,2}(?:h|:)\d{0,2}(\s+da\s+(manh[ãa]|tarde|noite))?\b/gi, ' ')
+    .replace(/\s*(e\s+)?avisar todo o grupo.*$/i, ' ')
+    .replace(/\s*com prioridade (alta|m[eé]dia|baixa).*$/i, ' ')
+    .replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
 
+  if (cleaned.length < 3) cleaned = text.trim().slice(0, 70);
+  cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  if (explicitTimeLabel && !cleaned.includes(explicitTimeLabel) && cleaned.length <= 55) {
+    cleaned = `${cleaned} às ${explicitTimeLabel}`;
+  }
+
   return {
-    title: (cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : text.trim()).slice(0, 110),
-    description: text.trim(),
-    dueDate: due.toISOString(),
+    title: cleaned.slice(0, 90),
+    description: '',
+    dueDate: toLocalIsoWithOffset(due),
     priority,
     targetTab: isGroup ? 'group' : 'individual',
     suggestedIcon,
     forceRead: n.includes('ciente') || n.includes('leitura obrigatoria'),
+    notifyEnabled,
+    reminderOffsetsMin,
   };
 }
 
@@ -124,7 +171,7 @@ export async function parseTaskWithAi(text: string): Promise<{ data: AiParsedTas
         headers,
         body: JSON.stringify({
           text,
-          currentIso: new Date().toISOString(),
+          currentIso: toLocalIsoWithOffset(new Date()),
         }),
       });
       if (res.ok) {

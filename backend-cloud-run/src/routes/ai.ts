@@ -57,42 +57,132 @@ function inferLucideIcon(raw: string): string {
   return 'ClipboardCheck';
 }
 
+function getBrazilNowParts(baseIso?: string): {
+  year: number;
+  month: number; // 1..12
+  day: number;
+  hour: number;
+  minute: number;
+  offsetStr: string;
+} {
+  // Se o cliente já enviou ISO local com offset (ex: 2026-12-08T08:05:00-03:00), preserva exatamente os dígitos locais!
+  if (baseIso) {
+    const m = baseIso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2})?([+-]\d{2}:\d{2})$/);
+    if (m) {
+      return {
+        year: parseInt(m[1], 10),
+        month: parseInt(m[2], 10),
+        day: parseInt(m[3], 10),
+        hour: parseInt(m[4], 10),
+        minute: parseInt(m[5], 10),
+        offsetStr: m[6],
+      };
+    }
+  }
+  // Converte UTC para America/Sao_Paulo (-03:00)
+  const d = baseIso ? new Date(baseIso) : new Date();
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  const br = new Date(safe.getTime() - 3 * 60 * 60 * 1000);
+  return {
+    year: br.getUTCFullYear(),
+    month: br.getUTCMonth() + 1,
+    day: br.getUTCDate(),
+    hour: br.getUTCHours(),
+    minute: br.getUTCMinutes(),
+    offsetStr: '-03:00',
+  };
+}
+
+function formatIsoWithOffset(
+  year: number,
+  month1: number,
+  day: number,
+  hour: number,
+  minute: number,
+  offsetStr = '-03:00'
+): string {
+  // Normaliza overflow de dias/meses usando UTC puro sem interferência do fuso do servidor
+  const norm = new Date(Date.UTC(year, month1 - 1, day, hour, minute, 0));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${norm.getUTCFullYear()}-${pad(norm.getUTCMonth() + 1)}-${pad(
+    norm.getUTCDate()
+  )}T${pad(norm.getUTCHours())}:${pad(norm.getUTCMinutes())}:00${offsetStr}`;
+}
+
+function detectNotificationIntent(text: string): {
+  notifyEnabled: boolean;
+  reminderOffsetsMin: number[];
+} {
+  const n = normalize(text);
+  const wantsOneHourBefore =
+    /\b(1|uma)\s*(h|hora)\s*antes\b/.test(n) || n.includes('1h antes');
+  const wantsOnTime =
+    n.includes('no horario') || n.includes('na hora') || n.includes('pontualmente');
+  const wantsOverdue =
+    n.includes('atraso') || n.includes('30 min') || n.includes('meia hora depois');
+  const wantsNotify =
+    wantsOneHourBefore ||
+    wantsOnTime ||
+    wantsOverdue ||
+    /\b(lembre|lembrar|lembrete|notifica|notifique|avise|avisar|alerta|push)\b/.test(n);
+
+  if (!wantsNotify) {
+    return { notifyEnabled: false, reminderOffsetsMin: [] };
+  }
+
+  const offsets: number[] = [];
+  if (wantsOneHourBefore) offsets.push(-60);
+  if (wantsOnTime) offsets.push(0);
+  if (wantsOverdue) offsets.push(30);
+  if (offsets.length === 0) offsets.push(0);
+
+  return { notifyEnabled: true, reminderOffsetsMin: offsets };
+}
+
 function fallbackParseTask(text: string, baseIso?: string) {
-  const now = baseIso ? new Date(baseIso) : new Date();
-  const due = new Date(now);
+  const ref = getBrazilNowParts(baseIso);
+  let year = ref.year;
+  let month = ref.month;
+  let day = ref.day;
+  let hour = Math.min(22, ref.hour + 1);
+  let minute = 0;
   const n = normalize(text);
 
   if (n.includes('depois de amanha')) {
-    due.setDate(due.getDate() + 2);
+    day += 2;
   } else if (n.includes('amanha')) {
-    due.setDate(due.getDate() + 1);
+    day += 1;
   } else {
     const dateMatch = text.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
     if (dateMatch) {
-      const day = parseInt(dateMatch[1], 10);
-      const month = parseInt(dateMatch[2], 10) - 1;
-      const year = dateMatch[3]
-        ? dateMatch[3].length === 2
-          ? 2000 + parseInt(dateMatch[3], 10)
-          : parseInt(dateMatch[3], 10)
-        : due.getFullYear();
-      due.setFullYear(year, month, day);
+      day = parseInt(dateMatch[1], 10);
+      month = parseInt(dateMatch[2], 10);
+      if (dateMatch[3]) {
+        year =
+          dateMatch[3].length === 2
+            ? 2000 + parseInt(dateMatch[3], 10)
+            : parseInt(dateMatch[3], 10);
+      }
     }
   }
 
-  const timeMatch = n.match(/(?:as|a|às|\b)(\d{1,2})(?:h|:)(\d{2})?\b/);
+  const timeMatch = n.match(/(?:as|a|\b)(\d{1,2})(?:h|:)(\d{2})?\b/);
+  let explicitTimeLabel = '';
   if (timeMatch) {
-    const h = Math.min(23, Math.max(0, parseInt(timeMatch[1], 10)));
+    let h = Math.min(23, Math.max(0, parseInt(timeMatch[1], 10)));
     const m = timeMatch[2] ? Math.min(59, Math.max(0, parseInt(timeMatch[2], 10))) : 0;
-    due.setHours(h, m, 0, 0);
+    if (h >= 1 && h <= 11 && (n.includes('da tarde') || n.includes('da noite'))) {
+      h += 12;
+    }
+    hour = h;
+    minute = m;
+    explicitTimeLabel = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   } else if (n.includes('manha')) {
-    due.setHours(9, 0, 0, 0);
+    hour = 9;
   } else if (n.includes('tarde')) {
-    due.setHours(14, 0, 0, 0);
+    hour = 14;
   } else if (n.includes('fechamento') || n.includes('noite')) {
-    due.setHours(19, 0, 0, 0);
-  } else {
-    due.setHours(Math.min(22, due.getHours() + 1), 0, 0, 0);
+    hour = 19;
   }
 
   let priority: 'alta' | 'media' | 'baixa' = 'media';
@@ -114,26 +204,42 @@ function fallbackParseTask(text: string, baseIso?: string) {
     n.includes('leitura obrigatoria') ||
     n.includes('confirmar leitura');
 
-  const cleanedTitle = text
-    .replace(/^(amanh[ãa]|hoje|depois de amanh[ãa])\s*/i, '')
-    .replace(/^[àa]s?\s*\d{1,2}(?:h|:)\d{0,2}\s*/i, '')
-    .replace(/\s*(e\s+)?avisar todo o grupo.*$/i, '')
-    .replace(/\s*com prioridade (alta|m[eé]dia|baixa).*$/i, '')
+  const { notifyEnabled, reminderOffsetsMin } = detectNotificationIntent(text);
+
+  // Remove frases introdutórias / instruções de lembrete para extrair apenas o assunto central (Assistente Pessoal)
+  let cleanedTitle = text
+    .replace(/\b(por favor|oi|ol[áa])\b/gi, ' ')
+    .replace(/\b(me\s+)?(lembre|lembra|avise|avisa|notifique|notifica)(\s+de)?(\s+que)?\b/gi, ' ')
+    .replace(/\b(envie|enviar|mande|mandar|gere|gerar)\s+(uma\s+)?(notifica[çc][ãa]o|alerta|lembrete|push)(\s+para\s+mim|\s+pra\s+mim)?\b/gi, ' ')
+    .replace(/\b(uma|1)\s*(h|hora)\s*antes\b/gi, ' ')
+    .replace(/\b(no\s+hor[áa]rio|na\s+hora|com\s+atraso)\b/gi, ' ')
+    .replace(/\b(depois\s+de\s+amanh[ãa]|amanh[ãa]|hoje)\b/gi, ' ')
+    .replace(/\b(eu\s+tenho|tenho\s+que|preciso\s+de|preciso|vou\s+ter)\b/gi, ' ')
+    .replace(/\b[àa]s?\s*\d{1,2}(?:h|:)\d{0,2}(\s+da\s+(manh[ãa]|tarde|noite))?\b/gi, ' ')
+    .replace(/\s*(e\s+)?avisar todo o grupo.*$/i, ' ')
+    .replace(/\s*com prioridade (alta|m[eé]dia|baixa).*$/i, ' ')
+    .replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
 
-  const finalTitle =
-    cleanedTitle.length >= 4
-      ? cleanedTitle.charAt(0).toUpperCase() + cleanedTitle.slice(1)
-      : text.trim().slice(0, 90);
+  if (cleanedTitle.length < 3) {
+    cleanedTitle = text.trim().slice(0, 70);
+  }
+  cleanedTitle = cleanedTitle.charAt(0).toUpperCase() + cleanedTitle.slice(1);
+  if (explicitTimeLabel && !cleanedTitle.includes(explicitTimeLabel) && cleanedTitle.length <= 55) {
+    cleanedTitle = `${cleanedTitle} às ${explicitTimeLabel}`;
+  }
 
   return {
-    title: finalTitle.slice(0, 120),
-    description: `Criada via Assistente IA: "${text.trim()}"`,
-    dueDate: due.toISOString(),
+    title: cleanedTitle.slice(0, 90),
+    description: '',
+    dueDate: formatIsoWithOffset(year, month, day, hour, minute, ref.offsetStr),
     priority,
     targetTab: (isGroup ? 'group' : 'individual') as 'group' | 'individual',
     suggestedIcon: inferLucideIcon(text),
     forceRead,
+    notifyEnabled,
+    reminderOffsetsMin,
   };
 }
 
@@ -202,23 +308,43 @@ aiRouter.post('/parse-task', requireFirebaseAuth, async (req: AuthenticatedReque
     return;
   }
 
-  const referenceTime = currentIso || new Date().toISOString();
+  const ref = getBrazilNowParts(typeof currentIso === 'string' ? currentIso : undefined);
+  const referenceLocalIso = formatIsoWithOffset(
+    ref.year,
+    ref.month,
+    ref.day,
+    ref.hour,
+    ref.minute,
+    ref.offsetStr
+  );
+  const localIntent = detectNotificationIntent(text);
 
   try {
     const ai = getGenAiClient();
-    const prompt = `Você é o assistente corporativo de operações de loja da Pernambucanas.
-Converta o pedido do colaborador em uma tarefa estruturada.
-Data/hora atual de referência (ISO 8601): ${referenceTime}
-Pedido do colaborador: "${text.trim()}"
+    const prompt = `Você é um assistente pessoal executivo inteligente (Português do Brasil) da Agenda Corporativa Pernambucanas.
+Converta o comando falado pelo usuário em uma tarefa limpa e bem estruturada — aja como um assistente humano, NUNCA como um papagaio que repete a frase inteira.
 
-Regras:
-- title: título objetivo de 1 linha (máx 90 caracteres), começando com verbo ou substantivo claro.
-- description: resumo operacional claro e completo da atividade solicitada.
-- dueDate: data/hora calculada em formato ISO 8601 com fuso horário local preservado ou UTC.
-- priority: estritamente "alta", "media" ou "baixa".
-- targetTab: "group" se mencionar grupo, equipe, loja toda ou avisar todos; caso contrário "individual".
-- suggestedIcon: escolha 1 ícone da lista [${LUCIDE_ICONS.join(', ')}].
-- forceRead: true se pedir confirmação de leitura / ciência obrigatória; senão false.`;
+Data/hora atual do usuário (fuso ${ref.offsetStr}): ${referenceLocalIso}
+Comando falado: "${text.trim()}"
+
+Regras obrigatórias:
+1. title: título CURTO e DIRETO com apenas o ponto central da atividade (máx 60 caracteres).
+   - NUNCA comece com "Me lembre que...", "Amanhã eu tenho...", "Envie uma notificação...".
+   - Exemplo: se o usuário disse "me lembre que amanhã eu tenho médico às 8:00 da manhã envie uma notificação para mim uma hora antes", o title deve ser "Médico às 08:00".
+2. description: resumo breve apenas se houver detalhes extras relevantes além do título; se o título já resume tudo, retorne "" (string vazia). NUNCA escreva "Criada via Assistente IA".
+3. dueDate: data e HORA DO COMPROMISSO/PRAZO no formato ISO 8601 com o MESMO fuso horário "${ref.offsetStr}" (ex: "2026-12-09T08:00:00${ref.offsetStr}").
+   - NUNCA subtraia 1 hora do dueDate quando o usuário pedir "notificar 1 hora antes"! O dueDate é a hora do evento (08:00), e a antecedência vai em reminderOffsetsMin ([-60]).
+   - NUNCA retorne fuso "Z" (UTC). Use sempre "${ref.offsetStr}".
+4. notifyEnabled: true se o usuário pediu para lembrar, notificar, avisar ou enviar alerta/push; caso contrário false.
+5. reminderOffsetsMin: lista de inteiros escolhidos entre [-60, 0, 30]:
+   - -60 = 1 hora antes (use quando pedir "1 hora antes" / "uma hora antes")
+   - 0 = no horário exato (use quando pedir "no horário" ou um lembrete genérico sem antecedência específica)
+   - 30 = 30 minutos após atraso
+   - Se notifyEnabled for false, retorne [].
+6. priority: estritamente "alta", "media" ou "baixa".
+7. targetTab: "group" se mencionar grupo, equipe, GGL ou avisar todos; "store" se mencionar só a loja; caso contrário "individual".
+8. suggestedIcon: escolha 1 ícone da lista [${LUCIDE_ICONS.join(', ')}].
+9. forceRead: true somente se pedir confirmação de leitura / "li e estou ciente"; senão false.`;
 
     const response = await Promise.race([
       ai.models.generateContent({
@@ -233,32 +359,70 @@ Regras:
               description: { type: Type.STRING },
               dueDate: { type: Type.STRING },
               priority: { type: Type.STRING, enum: ['alta', 'media', 'baixa'] },
-              targetTab: { type: Type.STRING, enum: ['group', 'individual'] },
+              targetTab: { type: Type.STRING, enum: ['group', 'store', 'individual'] },
               suggestedIcon: { type: Type.STRING },
               forceRead: { type: Type.BOOLEAN },
+              notifyEnabled: { type: Type.BOOLEAN },
+              reminderOffsetsMin: { type: Type.ARRAY, items: { type: Type.INTEGER } },
             },
-            required: ['title', 'description', 'dueDate', 'priority', 'targetTab', 'suggestedIcon'],
+            required: [
+              'title',
+              'description',
+              'dueDate',
+              'priority',
+              'targetTab',
+              'suggestedIcon',
+              'notifyEnabled',
+              'reminderOffsetsMin',
+            ],
           },
         },
       }),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Gemini timeout')), 7000)),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Gemini timeout')), 8000)),
     ]);
 
     const parsed = JSON.parse(response.text || '{}');
     if (parsed && parsed.title && parsed.dueDate) {
+      // Garante que dueDate nunca chegue com "Z" deslocando -3h no Brasil
+      let safeDueDate = String(parsed.dueDate).trim();
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?Z$/i.test(safeDueDate)) {
+        safeDueDate = safeDueDate.replace(/(\.\d+)?Z$/i, ref.offsetStr);
+      } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(safeDueDate)) {
+        safeDueDate = `${safeDueDate}${ref.offsetStr}`;
+      }
+
+      const rawOffsets = Array.isArray(parsed.reminderOffsetsMin)
+        ? parsed.reminderOffsetsMin
+            .map((v: unknown) => Number(v))
+            .filter((v: number) => v === -60 || v === 0 || v === 30)
+        : [];
+      const finalNotify = Boolean(parsed.notifyEnabled || localIntent.notifyEnabled);
+      const finalOffsets = finalNotify
+        ? rawOffsets.length > 0
+          ? Array.from(new Set(rawOffsets))
+          : localIntent.reminderOffsetsMin.length > 0
+          ? localIntent.reminderOffsetsMin
+          : [0]
+        : [];
+
       res.json({
         success: true,
         engine: 'gemini-2.5-flash',
         data: {
-          title: String(parsed.title).slice(0, 120),
-          description: String(parsed.description || text),
-          dueDate: parsed.dueDate,
+          title: String(parsed.title).trim().slice(0, 90),
+          description: String(parsed.description || '').trim(),
+          dueDate: safeDueDate,
           priority: ['alta', 'media', 'baixa'].includes(parsed.priority) ? parsed.priority : 'media',
-          targetTab: parsed.targetTab === 'group' ? 'group' : 'individual',
+          targetTab:
+            parsed.targetTab === 'group' || parsed.targetTab === 'store'
+              ? parsed.targetTab
+              : 'individual',
           suggestedIcon: LUCIDE_ICONS.includes(parsed.suggestedIcon)
             ? parsed.suggestedIcon
             : inferLucideIcon(text),
           forceRead: Boolean(parsed.forceRead),
+          notifyEnabled: finalNotify,
+          reminderOffsetsMin: finalOffsets,
         },
       });
       return;
@@ -270,7 +434,7 @@ Regras:
   res.json({
     success: true,
     engine: 'retail-nlp-fallback',
-    data: fallbackParseTask(text, referenceTime),
+    data: fallbackParseTask(text, referenceLocalIso),
   });
 });
 
