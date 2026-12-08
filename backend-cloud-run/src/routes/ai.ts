@@ -166,8 +166,11 @@ function fallbackParseTask(text: string, baseIso?: string) {
     }
   }
 
-  const timeMatch = n.match(/(?:as|a|\b)(\d{1,2})(?:h|:)(\d{2})?\b/);
-  let explicitTimeLabel = '';
+  // Suporta "10:00", "10h", "10h30", "10 horas", "às 10 da manhã"
+  const timeMatch =
+    n.match(/(?:as|a|\b)(\d{1,2})\s*(?:h|:)\s*(\d{2})?\b/) ||
+    n.match(/(?:as|a|\b)(\d{1,2})\s*horas?(?:\s*e\s*(\d{1,2}))?\b/) ||
+    n.match(/\bas\s+(\d{1,2})(?:\s+da\s+(?:manha|tarde|noite))?\b/);
   if (timeMatch) {
     let h = Math.min(23, Math.max(0, parseInt(timeMatch[1], 10)));
     const m = timeMatch[2] ? Math.min(59, Math.max(0, parseInt(timeMatch[2], 10))) : 0;
@@ -176,7 +179,8 @@ function fallbackParseTask(text: string, baseIso?: string) {
     }
     hour = h;
     minute = m;
-    explicitTimeLabel = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  } else if (n.includes('meio dia') || n.includes('meio-dia')) {
+    hour = 12;
   } else if (n.includes('manha')) {
     hour = 9;
   } else if (n.includes('tarde')) {
@@ -206,32 +210,33 @@ function fallbackParseTask(text: string, baseIso?: string) {
 
   const { notifyEnabled, reminderOffsetsMin } = detectNotificationIntent(text);
 
-  // Remove frases introdutórias / instruções de lembrete para extrair apenas o assunto central (Assistente Pessoal)
+  // Remove frases de comando, data, horário e instruções de notificação — deixando APENAS o assunto central
   let cleanedTitle = text
+    // Corta cláusulas de pedido de alerta/notificação do meio até o fim
+    .replace(/\b(e\s+)?(quero\s+que\s+(voc[êe]\s+)?)?(me\s+)?(envie|enviar|mande|mandar|gere|gerar|dispare|disparar|notifique|avise)\s+(para\s+mim\s+|pra\s+mim\s+)?(uma?\s+)?(notifica[çc][ãa]o|alerta|lembrete|push).*$/gi, ' ')
     .replace(/\b(por favor|oi|ol[áa])\b/gi, ' ')
+    .replace(/\b(agende|agendar|crie|criar|cadastre|cadastrar|marque|marcar|coloque|colocar|anote|anotar)(\s+para\s+mim|\s+pra\s+mim|\s+na\s+agenda)?(\s+que)?\b/gi, ' ')
     .replace(/\b(me\s+)?(lembre|lembra|avise|avisa|notifique|notifica)(\s+de)?(\s+que)?\b/gi, ' ')
-    .replace(/\b(envie|enviar|mande|mandar|gere|gerar)\s+(uma\s+)?(notifica[çc][ãa]o|alerta|lembrete|push)(\s+para\s+mim|\s+pra\s+mim)?\b/gi, ' ')
     .replace(/\b(uma|1)\s*(h|hora)\s*antes\b/gi, ' ')
     .replace(/\b(no\s+hor[áa]rio|na\s+hora|com\s+atraso)\b/gi, ' ')
     .replace(/\b(depois\s+de\s+amanh[ãa]|amanh[ãa]|hoje)\b/gi, ' ')
-    .replace(/\b(eu\s+tenho|tenho\s+que|preciso\s+de|preciso|vou\s+ter)\b/gi, ' ')
-    .replace(/\b[àa]s?\s*\d{1,2}(?:h|:)\d{0,2}(\s+da\s+(manh[ãa]|tarde|noite))?\b/gi, ' ')
+    .replace(/\b(eu\s+terei|terei|eu\s+tenho|tenho\s+que|tenho\s+uma?|tenho|preciso\s+de|preciso|vou\s+ter|haver[áa]|vai\s+ter)\b/gi, ' ')
+    .replace(/\b[àa]s?\s*\d{1,2}\s*(?:(?:h|:)\s*\d{0,2}|horas?(?:\s*e\s*\d{1,2})?)(\s+da\s+(manh[ãa]|tarde|noite))?\b/gi, ' ')
+    .replace(/\bda\s+(manh[ãa]|tarde|noite)\b/gi, ' ')
     .replace(/\s*(e\s+)?avisar todo o grupo.*$/i, ' ')
     .replace(/\s*com prioridade (alta|m[eé]dia|baixa).*$/i, ' ')
+    .replace(/^(que|de|do|da|em|no|na|para|pra|com|um|uma)\s+/i, '')
     .replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (cleanedTitle.length < 3) {
-    cleanedTitle = text.trim().slice(0, 70);
+  if (cleanedTitle.length < 2) {
+    cleanedTitle = text.trim().slice(0, 60);
   }
   cleanedTitle = cleanedTitle.charAt(0).toUpperCase() + cleanedTitle.slice(1);
-  if (explicitTimeLabel && !cleanedTitle.includes(explicitTimeLabel) && cleanedTitle.length <= 55) {
-    cleanedTitle = `${cleanedTitle} às ${explicitTimeLabel}`;
-  }
 
   return {
-    title: cleanedTitle.slice(0, 90),
+    title: cleanedTitle.slice(0, 80),
     description: '',
     dueDate: formatIsoWithOffset(year, month, day, hour, minute, ref.offsetStr),
     priority,
@@ -322,18 +327,23 @@ aiRouter.post('/parse-task', requireFirebaseAuth, async (req: AuthenticatedReque
   try {
     const ai = getGenAiClient();
     const prompt = `Você é um assistente pessoal executivo inteligente (Português do Brasil) da Agenda Corporativa Pernambucanas.
-Converta o comando falado pelo usuário em uma tarefa limpa e bem estruturada — aja como um assistente humano, NUNCA como um papagaio que repete a frase inteira.
+Converta o comando falado pelo usuário em uma tarefa limpa e ultra-objetiva — aja como um assistente humano executivo, NUNCA copie a frase ditada.
 
 Data/hora atual do usuário (fuso ${ref.offsetStr}): ${referenceLocalIso}
 Comando falado: "${text.trim()}"
 
 Regras obrigatórias:
-1. title: título CURTO e DIRETO com apenas o ponto central da atividade (máx 60 caracteres).
-   - NUNCA comece com "Me lembre que...", "Amanhã eu tenho...", "Envie uma notificação...".
-   - Exemplo: se o usuário disse "me lembre que amanhã eu tenho médico às 8:00 da manhã envie uma notificação para mim uma hora antes", o title deve ser "Médico às 08:00".
+1. title: título ULTRA-CURTO e DIRETO (2 a 6 palavras, máx 50 caracteres) contendo APENAS o assunto/ação central da tarefa.
+   - PROIBIDO colocar palavras de data ("hoje", "amanhã", "segunda") no título — a data já vai em dueDate.
+   - PROIBIDO colocar horários ("às 10h", "10 horas da manhã", "às 08:00") no título — o horário já vai em dueDate.
+   - PROIBIDO colocar frases de comando ou notificação ("agende para mim", "me lembre", "eu terei", "quero que você me envie um alerta", "uma hora antes").
+   - Exemplos perfeitos:
+     * "Agende para mim que às 10 horas da manhã eu terei vídeo quero que você me envie um alerta" -> title: "Videoconferência" (ou "Vídeo")
+     * "Me lembre que amanhã eu tenho médico às 8:00 da manhã envie uma notificação uma hora antes" -> title: "Consulta médica"
+     * "Amanhã às 14h tenho reunião de resultados com gerentes" -> title: "Reunião de resultados com gerentes"
 2. description: resumo breve apenas se houver detalhes extras relevantes além do título; se o título já resume tudo, retorne "" (string vazia). NUNCA escreva "Criada via Assistente IA".
-3. dueDate: data e HORA DO COMPROMISSO/PRAZO no formato ISO 8601 com o MESMO fuso horário "${ref.offsetStr}" (ex: "2026-12-09T08:00:00${ref.offsetStr}").
-   - NUNCA subtraia 1 hora do dueDate quando o usuário pedir "notificar 1 hora antes"! O dueDate é a hora do evento (08:00), e a antecedência vai em reminderOffsetsMin ([-60]).
+3. dueDate: data e HORA DO COMPROMISSO/PRAZO no formato ISO 8601 com o MESMO fuso horário "${ref.offsetStr}" (ex: "2026-12-09T10:00:00${ref.offsetStr}").
+   - NUNCA subtraia 1 hora do dueDate quando o usuário pedir "notificar 1 hora antes"! O dueDate é a hora do evento, e a antecedência vai em reminderOffsetsMin ([-60]).
    - NUNCA retorne fuso "Z" (UTC). Use sempre "${ref.offsetStr}".
 4. notifyEnabled: true se o usuário pediu para lembrar, notificar, avisar ou enviar alerta/push; caso contrário false.
 5. reminderOffsetsMin: lista de inteiros escolhidos entre [-60, 0, 30]:
@@ -351,6 +361,7 @@ Regras obrigatórias:
         model: 'gemini-2.5-flash',
         contents: prompt,
         config: {
+          thinkingConfig: { thinkingBudget: 0 },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,

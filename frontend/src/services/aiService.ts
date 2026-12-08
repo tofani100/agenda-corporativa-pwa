@@ -30,8 +30,10 @@ function localParseTaskFallback(text: string): AiParsedTask {
   if (n.includes('depois de amanha')) due.setDate(due.getDate() + 2);
   else if (n.includes('amanha')) due.setDate(due.getDate() + 1);
 
-  const timeMatch = n.match(/(?:as|a|\b)(\d{1,2})(?:h|:)(\d{2})?\b/);
-  let explicitTimeLabel = '';
+  const timeMatch =
+    n.match(/(?:as|a|\b)(\d{1,2})\s*(?:h|:)\s*(\d{2})?\b/) ||
+    n.match(/(?:as|a|\b)(\d{1,2})\s*horas?(?:\s*e\s*(\d{1,2}))?\b/) ||
+    n.match(/\bas\s+(\d{1,2})(?:\s+da\s+(?:manha|tarde|noite))?\b/);
   if (timeMatch) {
     let h = Math.min(23, parseInt(timeMatch[1], 10));
     const m = timeMatch[2] ? Math.min(59, parseInt(timeMatch[2], 10)) : 0;
@@ -39,7 +41,6 @@ function localParseTaskFallback(text: string): AiParsedTask {
       h += 12;
     }
     due.setHours(h, m, 0, 0);
-    explicitTimeLabel = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   } else {
     due.setHours(Math.min(22, due.getHours() + 1), 0, 0, 0);
   }
@@ -78,27 +79,27 @@ function localParseTaskFallback(text: string): AiParsedTask {
   else if (n.includes('lar') || n.includes('setor') || n.includes('vitrine')) suggestedIcon = 'Store';
 
   let cleaned = text
+    .replace(/\b(e\s+)?(quero\s+que\s+(voc[êe]\s+)?)?(me\s+)?(envie|enviar|mande|mandar|gere|gerar|dispare|disparar|notifique|avise)\s+(para\s+mim\s+|pra\s+mim\s+)?(uma?\s+)?(notifica[çc][ãa]o|alerta|lembrete|push).*$/gi, ' ')
+    .replace(/\b(agende|agendar|crie|criar|cadastre|cadastrar|marque|marcar|coloque|colocar|anote|anotar)(\s+para\s+mim|\s+pra\s+mim|\s+na\s+agenda)?(\s+que)?\b/gi, ' ')
     .replace(/\b(me\s+)?(lembre|lembra|avise|avisa|notifique|notifica)(\s+de)?(\s+que)?\b/gi, ' ')
-    .replace(/\b(envie|enviar|mande|mandar|gere|gerar)\s+(uma\s+)?(notifica[çc][ãa]o|alerta|lembrete|push)(\s+para\s+mim|\s+pra\s+mim)?\b/gi, ' ')
     .replace(/\b(uma|1)\s*(h|hora)\s*antes\b/gi, ' ')
     .replace(/\b(no\s+hor[áa]rio|na\s+hora)\b/gi, ' ')
     .replace(/\b(depois\s+de\s+amanh[ãa]|amanh[ãa]|hoje)\b/gi, ' ')
-    .replace(/\b(eu\s+tenho|tenho\s+que|preciso\s+de|preciso)\b/gi, ' ')
-    .replace(/\b[àa]s?\s*\d{1,2}(?:h|:)\d{0,2}(\s+da\s+(manh[ãa]|tarde|noite))?\b/gi, ' ')
+    .replace(/\b(eu\s+terei|terei|eu\s+tenho|tenho\s+que|tenho\s+uma?|tenho|preciso\s+de|preciso|vou\s+ter)\b/gi, ' ')
+    .replace(/\b[àa]s?\s*\d{1,2}\s*(?:(?:h|:)\s*\d{0,2}|horas?(?:\s*e\s*\d{1,2})?)(\s+da\s+(manh[ãa]|tarde|noite))?\b/gi, ' ')
+    .replace(/\bda\s+(manh[ãa]|tarde|noite)\b/gi, ' ')
     .replace(/\s*(e\s+)?avisar todo o grupo.*$/i, ' ')
     .replace(/\s*com prioridade (alta|m[eé]dia|baixa).*$/i, ' ')
+    .replace(/^(que|de|do|da|em|no|na|para|pra|com|um|uma)\s+/i, '')
     .replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (cleaned.length < 3) cleaned = text.trim().slice(0, 70);
+  if (cleaned.length < 2) cleaned = text.trim().slice(0, 60);
   cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-  if (explicitTimeLabel && !cleaned.includes(explicitTimeLabel) && cleaned.length <= 55) {
-    cleaned = `${cleaned} às ${explicitTimeLabel}`;
-  }
 
   return {
-    title: cleaned.slice(0, 90),
+    title: cleaned.slice(0, 80),
     description: '',
     dueDate: toLocalIsoWithOffset(due),
     priority,
