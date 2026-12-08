@@ -70,7 +70,7 @@ const AuthenticatedShell: React.FC = () => {
       <div className="min-h-dvh flex flex-col items-center justify-center bg-[#003399] text-white gap-3">
         <Loader2 className="w-8 h-8 animate-spin text-[#FFCC00]" aria-hidden="true" />
         <p className="text-xs font-bold tracking-wider uppercase">
-          Validando Whitelist Pernambucanas...
+          Validando Pernambucanas...
         </p>
       </div>
     );
