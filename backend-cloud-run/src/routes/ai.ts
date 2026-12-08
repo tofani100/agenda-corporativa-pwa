@@ -22,9 +22,8 @@ const LUCIDE_ICONS = [
 
 // Cascata resiliente de modelos Gemini ativos (troca instantânea sem p-retry lento em caso de pico 503)
 const GEMINI_MODEL_CASCADE = [
-  'gemini-3.6-flash',
-  'gemini-3.8-flash',
   'gemini-3-flash-preview',
+  'gemini-3.6-flash',
   'gemini-flash-lite-latest',
 ];
 
@@ -41,20 +40,18 @@ async function callGeminiGenerate(params: {
   let lastErr: unknown = null;
   for (const model of GEMINI_MODEL_CASCADE) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), params.timeoutMs || 14000);
+    const timer = setTimeout(() => controller.abort(), params.timeoutMs || 5000);
     try {
       const generationConfig: Record<string, unknown> = {
         temperature: 0.1,
+        thinkingConfig: { thinkingBudget: 0 },
       };
-      if (model.startsWith('gemini-3')) {
-        generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
-      }
       if (params.jsonSchema) {
         generationConfig.responseMimeType = 'application/json';
         generationConfig.responseSchema = params.jsonSchema;
       }
 
-      let res = await fetch(
+      const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
         {
           method: 'POST',
@@ -66,23 +63,6 @@ async function callGeminiGenerate(params: {
           }),
         }
       );
-
-      // Caso algum modelo preview não aceite thinkingLevel, refaz sem thinkingConfig imediatamente
-      if (res.status === 400 && generationConfig.thinkingConfig) {
-        delete generationConfig.thinkingConfig;
-        res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: controller.signal,
-            body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
-              generationConfig,
-            }),
-          }
-        );
-      }
       clearTimeout(timer);
 
       if (!res.ok) {
@@ -605,7 +585,7 @@ Siga ESTRITAMENTE estas regras:
     const { text: rawJson, model } = await callGeminiGenerate({
       prompt,
       jsonSchema,
-      timeoutMs: 14000,
+      timeoutMs: 5000,
     });
 
     const parsed = JSON.parse(rawJson);
