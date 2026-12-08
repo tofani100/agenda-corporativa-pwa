@@ -20,16 +20,72 @@ const LUCIDE_ICONS = [
   'ShoppingBag',
 ];
 
-// Cascata resiliente de modelos Gemini ativos (troca instantânea sem p-retry lento em caso de pico 503)
-const GEMINI_MODEL_CASCADE = [
+// Dispara os 3 modelos mais confiáveis em paralelo (vence quem responder primeiro — sem espera sequencial)
+const PRIMARY_RACE_MODELS = [
   'gemini-3-flash-preview',
   'gemini-3.6-flash',
   'gemini-flash-lite-latest',
 ];
+const BACKUP_MODELS = ['gemini-3.8-flash'];
+
+async function callSingleGeminiModel(params: {
+  apiKey: string;
+  model: string;
+  prompt: string;
+  expectJson?: boolean;
+  timeoutMs: number;
+}): Promise<{ text: string; model: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+  try {
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0.1,
+    };
+    // Evita thinking longo em modelos Gemini 3 (gemini-flash-lite-latest rejeita thinkingConfig -> 400)
+    if (params.model.startsWith('gemini-3')) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+    if (params.expectJson) {
+      generationConfig.responseMimeType = 'application/json';
+    }
+
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${params.model}:generateContent?key=${params.apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
+          generationConfig,
+        }),
+      }
+    );
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(`${params.model} HTTP ${res.status}: ${errBody.slice(0, 160)}`);
+    }
+
+    const data: any = await res.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const textPart =
+      parts.find((p: any) => typeof p?.text === 'string' && !p?.thought) || parts[0];
+    const text = String(textPart?.text || '').trim();
+    if (!text) {
+      throw new Error(`${params.model} retornou resposta vazia`);
+    }
+    return { text, model: params.model };
+  } catch (err) {
+    clearTimeout(timer);
+    throw err;
+  }
+}
 
 async function callGeminiGenerate(params: {
   prompt: string;
-  jsonSchema?: Record<string, unknown>;
+  expectJson?: boolean;
   timeoutMs?: number;
 }): Promise<{ text: string; model: string }> {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -37,54 +93,39 @@ async function callGeminiGenerate(params: {
     throw new Error('GEMINI_API_KEY ausente');
   }
 
-  let lastErr: unknown = null;
-  for (const model of GEMINI_MODEL_CASCADE) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), params.timeoutMs || 5000);
-    try {
-      const generationConfig: Record<string, unknown> = {
-        temperature: 0.1,
-        thinkingConfig: { thinkingBudget: 0 },
-      };
-      if (params.jsonSchema) {
-        generationConfig.responseMimeType = 'application/json';
-        generationConfig.responseSchema = params.jsonSchema;
-      }
+  const timeoutMs = params.timeoutMs || 10000;
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
-            generationConfig,
-          }),
-        }
-      );
-      clearTimeout(timer);
-
-      if (!res.ok) {
-        const errBody = await res.text();
-        lastErr = new Error(`${model} HTTP ${res.status}: ${errBody.slice(0, 160)}`);
-        continue;
+  // 1. Corrida paralela entre gemini-3.6-flash e gemini-3-flash-preview (vence o mais rápido!)
+  try {
+    return await Promise.any(
+      PRIMARY_RACE_MODELS.map((model) =>
+        callSingleGeminiModel({
+          apiKey,
+          model,
+          prompt: params.prompt,
+          expectJson: params.expectJson,
+          timeoutMs,
+        })
+      )
+    );
+  } catch {
+    // 2. Backup sequencial caso ambos primários falhem simultaneamente
+    let lastErr: unknown = null;
+    for (const model of BACKUP_MODELS) {
+      try {
+        return await callSingleGeminiModel({
+          apiKey,
+          model,
+          prompt: params.prompt,
+          expectJson: params.expectJson,
+          timeoutMs: 9000,
+        });
+      } catch (err) {
+        lastErr = err;
       }
-
-      const data: any = await res.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const textPart = parts.find((p: any) => typeof p?.text === 'string' && !p?.thought) || parts[0];
-      const text = String(textPart?.text || '').trim();
-      if (text) {
-        return { text, model };
-      }
-    } catch (err) {
-      clearTimeout(timer);
-      lastErr = err;
     }
+    throw lastErr || new Error('Todos os modelos Gemini indisponíveis');
   }
-
-  throw lastErr || new Error('Todos os modelos Gemini indisponíveis no momento');
 }
 
 function normalize(str: string): string {
@@ -297,9 +338,14 @@ function fallbackParseTask(
     ? `${formatLocalDateTime(year, month, day, eventHour, eventMin)}:00${ref.offsetStr}`
     : null;
 
+  const wantsAntecedencia =
+    /\b(1|uma|\d+)\s*(h|hora|horas)\s*(antes|de\s+antecedencia)\b/.test(n) ||
+    n.includes('1h antes') ||
+    n.includes('antecedencia');
+
   const gerarPush =
     reminderHour !== null ||
-    /\b(1|uma|\d+)\s*(h|hora|horas)\s*antes\b/.test(n) ||
+    wantsAntecedencia ||
     n.includes('nao posso esquecer') ||
     n.includes('avisar todo') ||
     n.includes('avisar o grupo') ||
@@ -317,7 +363,7 @@ function fallbackParseTask(
     } else if (diffMin <= -15) {
       quandoNotificar = 'atraso_30m';
     }
-  } else if (/\b(1|uma|\d+)\s*(h|hora|horas)\s*antes\b/.test(n) || n.includes('1h antes')) {
+  } else if (wantsAntecedencia) {
     quandoNotificar = '1h_antes';
   } else if (n.includes('atraso') || n.includes('30 min')) {
     quandoNotificar = 'atraso_30m';
@@ -352,10 +398,11 @@ function fallbackParseTask(
   const B_END = '(?=$|[^\\p{L}\\p{N}])';
   let titulo = text
     .replace(new RegExp(`${B_START}(e\\s+)?(quero\\s+que\\s+(voc[êe]\\s+)?)?(me\\s+)?(envie|enviar|mande|mandar|gere|gerar|dispare|disparar|notifique|avise)\\s+(para\\s+mim\\s+|pra\\s+mim\\s+)?(uma?\\s+)?(notifica[çc][ãa]o|alerta|lembrete|push).*$`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}me\\s+lembre\\s+(deste|desse|disso|dessa|desta).*$`, 'giu'), ' ')
     .replace(new RegExp(`${B_START}(por\\s+favor|oi|ol[áa])${B_END}`, 'giu'), ' ')
     .replace(new RegExp(`${B_START}(agende|agendar|crie|criar|cadastre|cadastrar|marque|marcar|coloque|colocar|anote|anotar)(\\s+para\\s+mim|\\s+pra\\s+mim|\\s+na\\s+agenda)?(\\s+que)?${B_END}`, 'giu'), ' ')
     .replace(new RegExp(`${B_START}(me\\s+)?(lembre|lembra|avise|avisa|notifique|notifica)(\\s+de)?(\\s+que)?${B_END}`, 'giu'), ' ')
-    .replace(new RegExp(`${B_START}(uma|\\d+)\\s*(h|hora|horas)\\s*antes${B_END}`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}(com\\s+)?(uma|\\d+)\\s*(h|hora|horas)\\s*(antes|de\\s+anteced[êe]ncia)${B_END}`, 'giu'), ' ')
     .replace(new RegExp(`${B_START}(no\\s+hor[áa]rio|na\\s+hora|com\\s+atraso|n[ãa]o\\s+posso\\s+esquecer)${B_END}`, 'giu'), ' ')
     .replace(new RegExp(`${B_START}(depois\\s+de\\s+amanh[ãa]|amanh[ãa]|hoje)${B_END}`, 'giu'), ' ')
     .replace(new RegExp(`${B_START}[àa]s?\\s*\\d{1,2}\\s*(?:(?:h|:)\\s*\\d{0,2}|horas?(?:\\s*e\\s*\\d{1,2})?)(\\s+da\\s+(manh[ãa]|tarde|noite))?${B_END}`, 'giu'), ' ')
@@ -363,9 +410,11 @@ function fallbackParseTask(
     .replace(new RegExp(`${B_START}(eu\\s+terei|terei|eu\\s+tenho|tenho\\s+que|tenho\\s+uma?|tenho|preciso\\s+de|preciso|vou\\s+ter)${B_END}`, 'giu'), ' ')
     .replace(/\s*(e\s+)?avisar todo o (grupo|pessoal|time).*$/iu, ' ')
     .replace(/\s*com prioridade (alta|m[eé]dia|baixa|urgente).*$/iu, ' ')
-    .replace(/^(que|de|do|da|em|no|na|para|pra|com|um|uma)\s+/iu, '')
+    .replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, '')
+    .replace(/^(e|que|de|do|da|em|no|na|para|pra|com|um|uma)\s+/iu, '')
     .replace(new RegExp(`${B_START}com\\s+o\\s+(dr\\.?|doutor)\\s+`, 'giu'), 'Dr. ')
     .replace(new RegExp(`${B_START}com\\s+a\\s+(dra\\.?|doutora)\\s+`, 'giu'), 'Dra. ')
+    .replace(/\s+(de|do|da|e|com|para|pra)$/iu, '')
     .replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -473,119 +522,31 @@ aiRouter.post('/parse-task', requireFirebaseAuth, async (req: AuthenticatedReque
   const referenceLocal = formatLocalDateTime(ref.year, ref.month, ref.day, ref.hour, ref.minute);
   const defaultDestino = mapTabToDestinoLabel(currentTab);
 
-  const jsonSchema = {
-    type: 'OBJECT',
-    properties: {
-      titulo: { type: 'STRING' },
-      descricao: { type: 'STRING' },
-      prazo: { type: 'STRING', nullable: true },
-      gerarPush: { type: 'BOOLEAN' },
-      quandoNotificar: {
-        type: 'STRING',
-        enum: ['no_horario', '1h_antes', 'atraso_30m'],
-      },
-      prioridade: {
-        type: 'STRING',
-        enum: ['baixa', 'media', 'alta'],
-      },
-      perene: { type: 'BOOLEAN' },
-      destino: {
-        type: 'STRING',
-        enum: ["CI's", 'GGL', 'LOJA', 'Eu'],
-      },
-      icone: {
-        type: 'STRING',
-        enum: LUCIDE_ICONS,
-      },
-      forceRead: { type: 'BOOLEAN' },
-    },
-    required: [
-      'titulo',
-      'descricao',
-      'prazo',
-      'gerarPush',
-      'quandoNotificar',
-      'prioridade',
-      'perene',
-      'destino',
-      'icone',
-      'forceRead',
-    ],
-  };
-
   const prompt = `Você é o Assistente Executivo Inteligente da Agenda Corporativa Pernambucanas (Português do Brasil).
-Interprete a fala/texto do usuário e extraia um JSON estrito para preencher o modal "Confirmar Tarefa".
+Extraia da entrada abaixo um JSON puro (sem markdown) com exatamente estas chaves:
+{"titulo":string,"descricao":string,"prazo":"YYYY-MM-DDTHH:mm"|null,"gerarPush":boolean,"quandoNotificar":"no_horario"|"1h_antes"|"atraso_30m","prioridade":"baixa"|"media"|"alta","perene":boolean,"destino":"CI's"|"GGL"|"LOJA"|"Eu","icone":string,"forceRead":boolean}
 
-Data/hora atual do dispositivo do usuário: ${referenceLocal} (fuso ${ref.offsetStr})
-Aba atual selecionada pelo usuário: "${defaultDestino}"
-Entrada falada/digitada: "${text.trim()}"
+Referência atual do dispositivo: ${referenceLocal} (fuso ${ref.offsetStr})
+Aba atual do usuário: "${defaultDestino}"
+Entrada: "${text.trim()}"
 
-Siga ESTRITAMENTE estas regras:
-
-1. "titulo" (string, obrigatório):
-   - Resumo curto, limpo e profissional da tarefa (idealmente 3 a 7 palavras, MÁXIMO 50 caracteres).
-   - NUNCA copie a frase falada inteira, saudações, comandos ("me lembre", "agende para mim", "amanhã", "quero que você", "com prioridade alta") ou horários no título.
-   - Exemplo 1: "Me lembre amanhã às 10:00 da manhã tenho médico às 11:00 com o Dr João" -> "Médico Dr. João"
-   - Exemplo 2: "Amanhã às 8h30 conferir precificação do setor de Lar e avisar todo o grupo com prioridade alta" -> "Conferir precificação setor de Lar"
-   - Exemplo 3: "Agende para mim que às 10 horas da manhã eu terei vídeo quero que você me envie um alerta" -> "Videoconferência"
-
-2. "descricao" (string):
-   - Preserve todo o contexto útil ditado pelo usuário em português limpo e profissional (detalhes, nomes, horário real, observações), removendo apenas vícios de fala/hesitações ("é...", "né").
-   - Mesmo se a frase for curta, registre aqui o contexto limpo para referência futura.
-   - Se o usuário pediu um horário de lembrete específico (ex: lembrar às 10:00 para um médico às 11:00, ou lembrar 2h antes), registre essa observação na descrição (ex: "Consulta médica às 11:00 com o Dr. João. Lembrete solicitado para as 10:00.").
-
-3. "prazo" (string no formato exato "YYYY-MM-DDTHH:mm" ou null):
-   - Deve ser SEMPRE a data e o horário REAL do evento/compromisso, e NUNCA o horário do lembrete!
-   - Exemplo: "Me lembre amanhã às 10:00 da manhã tenho médico às 11:00 com o Dr João" (sendo hoje 2026-12-08) -> prazo: "2026-12-09T11:00" (11:00, que é o médico, NÃO 10:00!).
-   - Se o usuário mencionar apenas a data sem hora (ex: "amanhã"), use "09:00". Se mencionar hora sem data, assuma hoje (${referenceLocal.slice(0, 10)}).
-   - Se não mencionar NENHUMA data nem horário, retorne null.
-
-4. "gerarPush" (boolean):
-   - true se o usuário usar expressões como "me lembre", "me avise", "notificar", "alerta", "não posso esquecer", "avisar o grupo" ou definir um horário específico de alerta. Caso contrário, false.
-
-5. "quandoNotificar" ("no_horario" | "1h_antes" | "atraso_30m"):
-   - Calcule a diferença entre o horário do lembrete pedido e o horário real do evento ("prazo"):
-     * Se pedir 1h antes (ex: "1h antes", "uma hora antes", ou pedir para lembrar às 10:00 de um evento às 11:00) -> "1h_antes".
-     * Se pedir antecedência diferente de 1h (ex: 30min ou 2h antes) -> "1h_antes" (opção mais próxima) e anote o horário pedido em "descricao".
-     * Se pedir aviso em caso de atraso -> "atraso_30m".
-     * Se pedir na hora exata ou não especificar antecedência -> "no_horario".
-
-6. "prioridade" ("baixa" | "media" | "alta"):
-   - Se citar "alta", "urgente" ou "crítica" -> "alta". Se citar "baixa" -> "baixa". Se não citar -> "media".
-
-7. "perene" (boolean):
-   - true APENAS se citar tarefa fixa, perene, permanente ou diária sem prazo. Caso contrário, false.
-
-8. "destino" ("CI's" | "GGL" | "LOJA" | "Eu"):
-   - Se for compromisso pessoal (ex: médico, dentista, particular, "pra mim") -> "Eu".
-   - Se citar explicitamente Comunicado Interno / CI -> "CI's".
-   - Se citar explicitamente avisar todo o grupo / GGL / regional -> "GGL".
-   - Se citar explicitamente avisar a loja / equipe da loja -> "LOJA".
-   - Caso não especifique outro destino, mantenha "${defaultDestino}".
-
-9. "icone": escolha o ícone mais compatível entre:
-   - ClipboardCheck (Checklist / Rotina)
-   - Tag (Precificação / Cartaz)
-   - Store (Loja / Setor Lar)
-   - Shirt (Moda / Araras)
-   - Package (Estoque / Recebimento)
-   - CreditCard (Crediário / Caixa)
-   - Megaphone (Comunicado / Informe)
-   - Users (Equipe / Reunião)
-   - Smartphone (Eletrônicos / Digital / Vídeo)
-   - Truck (Logística / CD)
-   - FileText (Relatório / Planilha)
-   - AlertTriangle (Urgência Operacional)
-   - CalendarClock (Prazo / Agendamento / Médico / Compromisso)
-   - ShoppingBag (Vendas / Sacola)
-
-10. "forceRead" (boolean): true somente se pedir confirmação de leitura / "li e estou ciente"; senão false.`;
+Regras:
+- titulo: curto e profissional (3 a 7 palavras, máx 50 chars). NUNCA copie comandos ("me lembre", "agende"), datas ("hoje", "amanhã") ou horários. Ex: "Levar carro na oficina" ou "Médico Dr. João".
+- descricao: contexto útil limpo em PT-BR (detalhes, nomes, horário e observação de lembrete pedido).
+- prazo: data e horário REAL do evento em "YYYY-MM-DDTHH:mm" (NUNCA o horário do lembrete!). Ex: "lembrar às 10h que tenho médico às 11h" -> prazo "...T11:00". Sem data/hora -> null.
+- gerarPush: true se pedir "me lembre", "me avise", "notificar", "alerta", "antecedência", "avisar o grupo" ou horário de lembrete; senão false.
+- quandoNotificar: "1h_antes" se pedir "1h antes", "uma hora antes", "uma hora de antecedência" ou lembrar 1h+ antes do evento; "atraso_30m" se pedir aviso de atraso; senão "no_horario".
+- prioridade: "alta" (urgente/alta), "baixa" ou "media" (padrão).
+- perene: true só se citar fixa/perene/diária; senão false.
+- destino: "Eu" para assunto pessoal (carro, médico, particular); "CI's" p/ CI; "GGL" p/ grupo/GGL; "LOJA" p/ loja; senão "${defaultDestino}".
+- icone: um de [${LUCIDE_ICONS.join(', ')}].
+- forceRead: true só se pedir "li e estou ciente" / confirmação de leitura; senão false.`;
 
   try {
     const { text: rawJson, model } = await callGeminiGenerate({
       prompt,
-      jsonSchema,
-      timeoutMs: 5000,
+      expectJson: true,
+      timeoutMs: 12000,
     });
 
     const parsed = JSON.parse(rawJson);
@@ -602,11 +563,20 @@ Siga ESTRITAMENTE estas regras:
         }
       }
 
-      const gerarPush = Boolean(parsed.gerarPush);
-      const quandoNotificar: 'no_horario' | '1h_antes' | 'atraso_30m' =
+      const normInput = normalize(text);
+      const explicitAntecedencia =
+        /\b(1|uma|\d+)\s*(h|hora|horas)\s*(antes|de\s+antecedencia)\b/.test(normInput) ||
+        normInput.includes('1h antes') ||
+        normInput.includes('antecedencia');
+
+      const gerarPush = Boolean(parsed.gerarPush || explicitAntecedencia);
+      let quandoNotificar: 'no_horario' | '1h_antes' | 'atraso_30m' =
         parsed.quandoNotificar === '1h_antes' || parsed.quandoNotificar === 'atraso_30m'
           ? parsed.quandoNotificar
           : 'no_horario';
+      if (explicitAntecedencia && quandoNotificar === 'no_horario') {
+        quandoNotificar = '1h_antes';
+      }
       const prioridade: 'baixa' | 'media' | 'alta' =
         parsed.prioridade === 'alta' || parsed.prioridade === 'baixa'
           ? parsed.prioridade
@@ -692,28 +662,8 @@ Retorne JSON com:
 
     const { text: rawJson, model } = await callGeminiGenerate({
       prompt,
-      jsonSchema: {
-        type: 'OBJECT',
-        properties: {
-          targetTab: { type: 'STRING', enum: ['group', 'individual', 'all'] },
-          priority: { type: 'STRING', enum: ['alta', 'media', 'baixa', 'all'] },
-          status: { type: 'STRING', enum: ['pending', 'done', 'rescheduled', 'all'] },
-          dateScope: { type: 'STRING', enum: ['today', 'tomorrow', 'overdue', 'all'] },
-          forceReadOnly: { type: 'BOOLEAN' },
-          searchKeywords: { type: 'ARRAY', items: { type: 'STRING' } },
-          explanation: { type: 'STRING' },
-        },
-        required: [
-          'targetTab',
-          'priority',
-          'status',
-          'dateScope',
-          'forceReadOnly',
-          'searchKeywords',
-          'explanation',
-        ],
-      },
-      timeoutMs: 5500,
+      expectJson: true,
+      timeoutMs: 8000,
     });
 
     const parsed = JSON.parse(rawJson);
