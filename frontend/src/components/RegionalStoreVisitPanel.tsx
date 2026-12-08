@@ -465,25 +465,45 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={handleCreateNewVisit}
-            disabled={creating}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#003399] hover:bg-[#0044CC] text-white text-xs font-extrabold shadow-2xs transition cursor-pointer disabled:opacity-50 shrink-0"
-          >
-            {creating ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 shrink-0">
+            {visits.length > 0 && (
+              <span
+                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full whitespace-nowrap ${
+                  saveState === 'saving'
+                    ? 'bg-amber-100 text-amber-800'
+                    : saveState === 'error'
+                    ? 'bg-red-100 text-red-700'
+                    : 'bg-green-100 text-[#16A34A]'
+                }`}
+              >
+                {saveState === 'saving'
+                  ? 'Salvando...'
+                  : saveState === 'error'
+                  ? 'Erro ao salvar'
+                  : 'Salvo ✓'}
+              </span>
             )}
-            <span>Nova Visita</span>
-          </button>
+
+            <button
+              type="button"
+              onClick={handleCreateNewVisit}
+              disabled={creating}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#003399] hover:bg-[#0044CC] text-white text-xs font-extrabold shadow-2xs transition cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              {creating ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>Nova Visita</span>
+            </button>
+          </div>
         </div>
 
-        {/* Seletor de Histórico de Visitas da Loja */}
+        {/* Seletor de Histórico de Visitas da Loja (largura total p/ não cortar data/hora) */}
         {visits.length > 0 && (
-          <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+          <div className="flex items-center gap-2 pt-1.5 border-t border-slate-100 w-full">
+            <Calendar className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
             <label htmlFor="visit-history-select" className="sr-only">
               Histórico de visitas da loja
             </label>
@@ -491,7 +511,7 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
               id="visit-history-select"
               value={selectedVisitId}
               onChange={(e) => setSelectedVisitId(e.target.value)}
-              className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-200 bg-[#F4F6F9] text-xs font-bold text-slate-800 focus:outline-none focus:border-[#0044CC]"
+              className="w-full flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-[#F4F6F9] text-xs font-bold text-slate-800 focus:outline-none focus:border-[#0044CC]"
             >
               {visits.map((v, idx) => (
                 <option key={v.id} value={v.id}>
@@ -503,22 +523,6 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
                 </option>
               ))}
             </select>
-
-            <span
-              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${
-                saveState === 'saving'
-                  ? 'bg-amber-100 text-amber-800'
-                  : saveState === 'error'
-                  ? 'bg-red-100 text-red-700'
-                  : 'bg-green-100 text-[#16A34A]'
-              }`}
-            >
-              {saveState === 'saving'
-                ? 'Salvando...'
-                : saveState === 'error'
-                ? 'Erro ao salvar'
-                : 'Salvo ✓'}
-            </span>
           </div>
         )}
       </div>

@@ -119,7 +119,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   } = useAdminMode();
 
   const [availableStores, setAvailableStores] = useState<StoreUnit[]>([]);
-  const [selectedStoreCode, setSelectedStoreCode] = useState<string>(profile?.storeCode || '');
+  const [selectedStoreCode, setSelectedStoreCode] = useState<string>(() =>
+    canSwitchStore ? '' : profile?.storeCode || ''
+  );
 
   // Carrega lojas disponíveis para Diretor Regional (da sua GGL) ou Gestor Master (todas)
   useEffect(() => {
@@ -147,13 +149,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
       });
       list.sort((a, b) => a.code.localeCompare(b.code, 'pt-BR', { numeric: true }));
       setAvailableStores(list);
-      setSelectedStoreCode((prev) => {
-        if (prev && list.some((s) => s.code === prev)) return prev;
-        if (profile?.storeCode && list.some((s) => s.code === profile.storeCode)) {
-          return profile.storeCode;
-        }
-        return list[0]?.code || profile?.storeCode || '';
-      });
+      // Regional/Master inicia sempre em "— Selecione a loja —" (não pré-seleciona a 1ª loja)
+      setSelectedStoreCode((prev) =>
+        prev && list.some((s) => s.code === prev) ? prev : ''
+      );
     });
 
     return () => unsub();
@@ -165,10 +164,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
   );
 
   const activeStoreCode = canSwitchStore
-    ? activeStoreObj?.code || selectedStoreCode || profile?.storeCode || ''
+    ? activeStoreObj?.code || selectedStoreCode || ''
     : profile?.storeCode || '';
   const activeStoreName = canSwitchStore
-    ? activeStoreObj?.name || (activeStoreCode === profile?.storeCode ? profile?.storeName || '' : '')
+    ? activeStoreObj?.name || ''
     : profile?.storeName || '';
   const activeStoreGroupId = canSwitchStore
     ? activeStoreObj?.groupId || profile?.groupId || ''
@@ -1235,7 +1234,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               }`}
             >
               <Store className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="whitespace-nowrap">LOJA</span>
+              <span className="whitespace-nowrap">{canSwitchStore ? 'Visita' : 'LOJA'}</span>
               {!canSwitchStore && storeDayPendingCount > 0 && (
                 <span
                   className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[9px] sm:text-[10px] font-black shrink-0 ${
@@ -1292,8 +1291,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 id="director-store-switcher"
                 value={activeStoreCode}
                 onChange={(e) => setSelectedStoreCode(e.target.value)}
-                className="max-w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-extrabold text-[#003399] focus:outline-none focus:border-[#0044CC]"
+                className="w-full max-w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-extrabold text-[#003399] focus:outline-none focus:border-[#0044CC]"
               >
+                <option value="">— Selecione a loja —</option>
                 {availableStores.map((st) => (
                   <option key={st.code} value={st.code}>
                     {st.code} {st.name}
