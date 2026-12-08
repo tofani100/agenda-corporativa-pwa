@@ -22,9 +22,9 @@ const LUCIDE_ICONS = [
 
 // Cascata resiliente de modelos Gemini ativos (troca instantânea sem p-retry lento em caso de pico 503)
 const GEMINI_MODEL_CASCADE = [
-  'gemini-3-flash-preview',
   'gemini-3.6-flash',
   'gemini-3.8-flash',
+  'gemini-3-flash-preview',
   'gemini-flash-lite-latest',
 ];
 
@@ -41,17 +41,20 @@ async function callGeminiGenerate(params: {
   let lastErr: unknown = null;
   for (const model of GEMINI_MODEL_CASCADE) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), params.timeoutMs || 5500);
+    const timer = setTimeout(() => controller.abort(), params.timeoutMs || 14000);
     try {
       const generationConfig: Record<string, unknown> = {
         temperature: 0.1,
       };
+      if (model.startsWith('gemini-3')) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+      }
       if (params.jsonSchema) {
         generationConfig.responseMimeType = 'application/json';
         generationConfig.responseSchema = params.jsonSchema;
       }
 
-      const res = await fetch(
+      let res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
         {
           method: 'POST',
@@ -63,6 +66,23 @@ async function callGeminiGenerate(params: {
           }),
         }
       );
+
+      // Caso algum modelo preview não aceite thinkingLevel, refaz sem thinkingConfig imediatamente
+      if (res.status === 400 && generationConfig.thinkingConfig) {
+        delete generationConfig.thinkingConfig;
+        res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
+              generationConfig,
+            }),
+          }
+        );
+      }
       clearTimeout(timer);
 
       if (!res.ok) {
@@ -200,8 +220,9 @@ function mapQuandoToOffsets(
 }
 
 function cleanSpokenFillers(raw: string): string {
+  // IMPORTANTE: Nunca usar \b ao redor de letras acentuadas em JS (\b trata 'é', 'ã', 'à' como não-palavra e quebraria "médico"!)
   const cleaned = raw
-    .replace(/\b(é+|né|tipo assim|assim|então)\b/gi, ' ')
+    .replace(/(^|\s)(é+|né|tipo assim)(\s|[,.!?]|$)/giu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return '';
@@ -293,7 +314,7 @@ function fallbackParseTask(
   }
 
   const prazo = hasDateOrTime
-    ? `${formatLocalDateTime(year, month, day, eventHour, eventMin)}${ref.offsetStr}`
+    ? `${formatLocalDateTime(year, month, day, eventHour, eventMin)}:00${ref.offsetStr}`
     : null;
 
   const gerarPush =
@@ -309,12 +330,10 @@ function fallbackParseTask(
 
   if (reminderHour !== null && reminderMin !== null) {
     const diffMin = eventHour * 60 + eventMin - (reminderHour * 60 + reminderMin);
+    const pad = (x: number) => String(x).padStart(2, '0');
+    extraReminderNote = ` Lembrete solicitado para as ${pad(reminderHour)}:${pad(reminderMin)}.`;
     if (diffMin >= 30) {
       quandoNotificar = '1h_antes';
-      if (diffMin !== 60) {
-        const pad = (x: number) => String(x).padStart(2, '0');
-        extraReminderNote = ` Lembrete solicitado para as ${pad(reminderHour)}:${pad(reminderMin)}.`;
-      }
     } else if (diffMin <= -15) {
       quandoNotificar = 'atraso_30m';
     }
@@ -348,21 +367,25 @@ function fallbackParseTask(
     n.includes('leitura obrigatoria') ||
     n.includes('confirmar leitura');
 
+  // Usa fronteiras Unicode (^|[^\p{L}\p{N}]) em vez de \b para funcionar perfeitamente com acentos em PT-BR
+  const B_START = '(?:^|(?<=[^\\p{L}\\p{N}]))';
+  const B_END = '(?=$|[^\\p{L}\\p{N}])';
   let titulo = text
-    .replace(/\b(e\s+)?(quero\s+que\s+(voc[êe]\s+)?)?(me\s+)?(envie|enviar|mande|mandar|gere|gerar|dispare|disparar|notifique|avise)\s+(para\s+mim\s+|pra\s+mim\s+)?(uma?\s+)?(notifica[çc][ãa]o|alerta|lembrete|push).*$/gi, ' ')
-    .replace(/\b(por favor|oi|ol[áa])\b/gi, ' ')
-    .replace(/\b(agende|agendar|crie|criar|cadastre|cadastrar|marque|marcar|coloque|colocar|anote|anotar)(\s+para\s+mim|\s+pra\s+mim|\s+na\s+agenda)?(\s+que)?\b/gi, ' ')
-    .replace(/\b(me\s+)?(lembre|lembra|avise|avisa|notifique|notifica)(\s+de)?(\s+que)?\b/gi, ' ')
-    .replace(/\b(uma|\d+)\s*(h|hora|horas)\s*antes\b/gi, ' ')
-    .replace(/\b(no\s+hor[áa]rio|na\s+hora|com\s+atraso|n[ãa]o\s+posso\s+esquecer)\b/gi, ' ')
-    .replace(/\b(depois\s+de\s+amanh[ãa]|amanh[ãa]|hoje)\b/gi, ' ')
-    .replace(/\b[àa]s?\s*\d{1,2}\s*(?:(?:h|:)\s*\d{0,2}|horas?(?:\s*e\s*\d{1,2})?)(\s+da\s+(manh[ãa]|tarde|noite))?\b/gi, ' ')
-    .replace(/\bda\s+(manh[ãa]|tarde|noite)\b/gi, ' ')
-    .replace(/\b(eu\s+terei|terei|eu\s+tenho|tenho\s+que|tenho\s+uma?|tenho|preciso\s+de|preciso|vou\s+ter)\b/gi, ' ')
-    .replace(/\s*(e\s+)?avisar todo o (grupo|pessoal|time).*$/i, ' ')
-    .replace(/\s*com prioridade (alta|m[eé]dia|baixa|urgente).*$/i, ' ')
-    .replace(/^(que|de|do|da|em|no|na|para|pra|com|um|uma)\s+/i, '')
-    .replace(/\bcom\s+o\s+(dr\.?|doutor|dra\.?|doutora)\s+/gi, 'Dr. ')
+    .replace(new RegExp(`${B_START}(e\\s+)?(quero\\s+que\\s+(voc[êe]\\s+)?)?(me\\s+)?(envie|enviar|mande|mandar|gere|gerar|dispare|disparar|notifique|avise)\\s+(para\\s+mim\\s+|pra\\s+mim\\s+)?(uma?\\s+)?(notifica[çc][ãa]o|alerta|lembrete|push).*$`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}(por\\s+favor|oi|ol[áa])${B_END}`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}(agende|agendar|crie|criar|cadastre|cadastrar|marque|marcar|coloque|colocar|anote|anotar)(\\s+para\\s+mim|\\s+pra\\s+mim|\\s+na\\s+agenda)?(\\s+que)?${B_END}`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}(me\\s+)?(lembre|lembra|avise|avisa|notifique|notifica)(\\s+de)?(\\s+que)?${B_END}`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}(uma|\\d+)\\s*(h|hora|horas)\\s*antes${B_END}`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}(no\\s+hor[áa]rio|na\\s+hora|com\\s+atraso|n[ãa]o\\s+posso\\s+esquecer)${B_END}`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}(depois\\s+de\\s+amanh[ãa]|amanh[ãa]|hoje)${B_END}`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}[àa]s?\\s*\\d{1,2}\\s*(?:(?:h|:)\\s*\\d{0,2}|horas?(?:\\s*e\\s*\\d{1,2})?)(\\s+da\\s+(manh[ãa]|tarde|noite))?${B_END}`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}da\\s+(manh[ãa]|tarde|noite)${B_END}`, 'giu'), ' ')
+    .replace(new RegExp(`${B_START}(eu\\s+terei|terei|eu\\s+tenho|tenho\\s+que|tenho\\s+uma?|tenho|preciso\\s+de|preciso|vou\\s+ter)${B_END}`, 'giu'), ' ')
+    .replace(/\s*(e\s+)?avisar todo o (grupo|pessoal|time).*$/iu, ' ')
+    .replace(/\s*com prioridade (alta|m[eé]dia|baixa|urgente).*$/iu, ' ')
+    .replace(/^(que|de|do|da|em|no|na|para|pra|com|um|uma)\s+/iu, '')
+    .replace(new RegExp(`${B_START}com\\s+o\\s+(dr\\.?|doutor)\\s+`, 'giu'), 'Dr. ')
+    .replace(new RegExp(`${B_START}com\\s+a\\s+(dra\\.?|doutora)\\s+`, 'giu'), 'Dra. ')
     .replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -386,7 +409,7 @@ function fallbackParseTask(
     // Campos legados/internos do frontend
     title: titulo,
     description: descricao,
-    dueDate: prazo || `${formatLocalDateTime(year, month, day, eventHour, eventMin)}${ref.offsetStr}`,
+    dueDate: prazo || `${formatLocalDateTime(year, month, day, eventHour, eventMin)}:00${ref.offsetStr}`,
     hasExplicitDueDate: Boolean(prazo),
     priority: prioridade,
     isPerennial: perene,
@@ -582,7 +605,7 @@ Siga ESTRITAMENTE estas regras:
     const { text: rawJson, model } = await callGeminiGenerate({
       prompt,
       jsonSchema,
-      timeoutMs: 6000,
+      timeoutMs: 14000,
     });
 
     const parsed = JSON.parse(rawJson);
