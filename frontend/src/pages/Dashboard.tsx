@@ -1026,27 +1026,51 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const handleAiParsedTask = (parsed: AiParsedTask) => {
-    let tab: TaskTab = 'individual';
-    if (parsed.targetTab === 'ci' && canCreateCiTask) tab = 'ci';
-    else if (parsed.targetTab === 'group' && canCreateGroupTask) tab = 'group';
-    else if (parsed.targetTab === 'store' && canCreateStoreTask) tab = 'store';
+    // 1. Destino (respeita aba extraída ou mantém a aba atual com permissão)
+    let rawTarget: TaskTab = parsed.targetTab || activeTab || 'individual';
+    if (parsed.destino === "CI's") rawTarget = 'ci';
+    else if (parsed.destino === 'GGL') rawTarget = 'group';
+    else if (parsed.destino === 'LOJA') rawTarget = 'store';
+    else if (parsed.destino === 'Eu') rawTarget = 'individual';
 
-    const wantsNotify = Boolean(parsed.notifyEnabled);
-    const offsets =
-      wantsNotify && parsed.reminderOffsetsMin && parsed.reminderOffsetsMin.length > 0
-        ? parsed.reminderOffsetsMin
-        : wantsNotify
-        ? [0]
-        : [];
+    let tab: TaskTab = 'individual';
+    if (rawTarget === 'ci' && canCreateCiTask) tab = 'ci';
+    else if (rawTarget === 'group' && canCreateGroupTask) tab = 'group';
+    else if (rawTarget === 'store' && canCreateStoreTask) tab = 'store';
+
+    // 2. Prazo (se prazo === null, mantém o padrão atual do formulário: data selecionada na próxima hora cheia)
+    const fallbackBase = new Date(selectedDate);
+    const now = new Date();
+    fallbackBase.setHours(Math.min(22, now.getHours() + 1), 0, 0, 0);
+
+    const resolvedDueIso =
+      parsed.prazo !== undefined
+        ? parsed.prazo || fallbackBase.toISOString()
+        : parsed.dueDate || fallbackBase.toISOString();
+
+    // 3. Gerar notificação Push + Quando notificar
+    const wantsNotify = Boolean(parsed.gerarPush ?? parsed.notifyEnabled);
+    let offsets: number[] = [];
+    if (wantsNotify) {
+      if (parsed.quandoNotificar === '1h_antes') offsets = [-60];
+      else if (parsed.quandoNotificar === 'atraso_30m') offsets = [30];
+      else if (parsed.quandoNotificar === 'no_horario') offsets = [0];
+      else if (parsed.reminderOffsetsMin && parsed.reminderOffsetsMin.length > 0) {
+        offsets = parsed.reminderOffsetsMin;
+      } else {
+        offsets = [0];
+      }
+    }
 
     setFormDraft({
       targetTab: tab,
-      title: parsed.title,
-      description: parsed.description,
-      icon: parsed.suggestedIcon || 'ClipboardCheck',
-      dueDateIso: parsed.dueDate,
-      priority: parsed.priority,
+      title: parsed.titulo || parsed.title,
+      description: parsed.descricao ?? parsed.description ?? '',
+      icon: parsed.icone || parsed.suggestedIcon || 'ClipboardCheck',
+      dueDateIso: resolvedDueIso,
+      priority: parsed.prioridade || parsed.priority || 'media',
       forceRead: Boolean(parsed.forceRead),
+      isPerennial: Boolean(parsed.perene ?? parsed.isPerennial),
       notifyEnabled: wantsNotify,
       reminderOffsetsMin: offsets,
       attachments: [],
@@ -1442,6 +1466,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Modal Assistente IA */}
       <AiModalController
+        currentTab={activeTab}
         externalRequest={aiModalRequest}
         onCloseExternal={onCloseAiModalRequest}
         directOpen={aiDirectOpenState}
@@ -1508,6 +1533,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 };
 
 interface AiModalControllerProps {
+  currentTab: TaskTab;
   externalRequest: { open: boolean; mode: 'create' | 'filter' };
   onCloseExternal: () => void;
   directOpen: boolean;
@@ -1518,6 +1544,7 @@ interface AiModalControllerProps {
 }
 
 const AiModalController: React.FC<AiModalControllerProps> = ({
+  currentTab,
   externalRequest,
   onCloseExternal,
   directOpen,
@@ -1533,6 +1560,7 @@ const AiModalController: React.FC<AiModalControllerProps> = ({
     <AiAssistantModal
       open={isOpen}
       initialMode={mode}
+      currentTab={currentTab}
       onClose={() => {
         if (externalRequest.open) onCloseExternal();
         if (directOpen) onCloseDirect();

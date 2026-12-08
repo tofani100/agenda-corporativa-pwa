@@ -182,11 +182,26 @@ export interface DisplayTask {
   isOverridden?: boolean;
 }
 
+export type QuandoNotificar = 'no_horario' | '1h_antes' | 'atraso_30m';
+
 export interface AiParsedTask {
+  // Campos canônicos do contrato JSON estruturado
+  titulo?: string;
+  descricao?: string;
+  prazo?: string | null;
+  gerarPush?: boolean;
+  quandoNotificar?: QuandoNotificar;
+  prioridade?: TaskPriority;
+  perene?: boolean;
+  destino?: "CI's" | 'GGL' | 'LOJA' | 'Eu';
+  icone?: string;
+  // Campos internos normalizados
   title: string;
   description: string;
   dueDate: string;
+  hasExplicitDueDate?: boolean;
   priority: TaskPriority;
+  isPerennial?: boolean;
   targetTab: TaskTab;
   suggestedIcon: string;
   forceRead?: boolean;

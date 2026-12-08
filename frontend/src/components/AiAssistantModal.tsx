@@ -9,13 +9,14 @@ import {
   Filter,
   Send,
 } from 'lucide-react';
-import { AiParsedTask, AiSmartFilter } from '../types';
+import { AiParsedTask, AiSmartFilter, TaskTab } from '../types';
 import { buildSmartFilterWithAi, parseTaskWithAi } from '../services/aiService';
 import { mergeSpeechText, useSpeechToText } from '../hooks/useSpeechToText';
 
 interface AiAssistantModalProps {
   open: boolean;
   initialMode?: 'create' | 'filter';
+  currentTab?: TaskTab;
   onClose: () => void;
   onParsedTaskReady: (parsed: AiParsedTask) => void;
   onApplySmartFilter: (filter: AiSmartFilter, rawQuery: string) => void;
@@ -25,6 +26,7 @@ interface AiAssistantModalProps {
 export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
   open,
   initialMode = 'create',
+  currentTab = 'individual',
   onClose,
   onParsedTaskReady,
   onApplySmartFilter,
@@ -140,7 +142,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
     setStatusHint(null);
     try {
       if (mode === 'create') {
-        const { data } = await parseTaskWithAi(inputText.trim());
+        const { data } = await parseTaskWithAi(inputText.trim(), currentTab);
         setInputText('');
         onClose();
         onParsedTaskReady(data);

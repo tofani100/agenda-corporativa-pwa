@@ -33,15 +33,20 @@ console.log(`\n=== 1. Compilando TypeScript em backend-cloud-run ===`);
 const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 execSync(`${npmBin} run build`, { stdio: 'inherit', cwd: backendDir });
 
-// Recupera chave Gemini já provisionada no cluster Cloud Run do projeto caso não definida localmente
-let geminiKey = process.env.GEMINI_API_KEY || '';
+// Prioriza chave dedicada do Gemini em .env.vapid.json (não versionada no Git)
+const vapidPath = path.join(backendDir, '.env.vapid.json');
+const vapidCfg = fs.existsSync(vapidPath)
+  ? JSON.parse(fs.readFileSync(vapidPath, 'utf8'))
+  : {};
+
+let geminiKey = process.env.GEMINI_API_KEY || vapidCfg.geminiApiKey || '';
 if (!geminiKey) {
   try {
     const refSvc = await runv2.getService(gcpProjectId, region, 'pdv-ultra-r-pido');
     const found = refSvc?.template?.containers?.[0]?.env?.find((e) => e.name === 'GEMINI_API_KEY');
     if (found?.value) geminiKey = found.value;
   } catch {
-    // Segue com Vertex AI ADC caso indisponível
+    // Segue com fallback caso indisponível
   }
 }
 
@@ -80,9 +85,7 @@ if (geminiKey) {
 }
 
 // Injeta chaves VAPID locais (não versionadas no Git) para envio real de Web Push
-const vapidPath = path.join(backendDir, '.env.vapid.json');
-if (fs.existsSync(vapidPath)) {
-  const vapidCfg = JSON.parse(fs.readFileSync(vapidPath, 'utf8'));
+if (vapidCfg) {
   if (vapidCfg.publicKey && vapidCfg.privateKey) {
     envVars.push({ name: 'VAPID_PUBLIC_KEY', value: vapidCfg.publicKey });
     envVars.push({ name: 'VAPID_PRIVATE_KEY', value: vapidCfg.privateKey });

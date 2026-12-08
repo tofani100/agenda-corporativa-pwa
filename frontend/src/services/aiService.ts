@@ -1,5 +1,5 @@
 import { auth } from './firebase';
-import { AiParsedTask, AiSmartFilter } from '../types';
+import { AiParsedTask, AiSmartFilter, TaskTab } from '../types';
 
 const CLOUD_RUN_URL = (import.meta.env.VITE_CLOUD_RUN_URL || '').replace(/\/+$/, '');
 
@@ -163,7 +163,10 @@ async function getAuthHeader(): Promise<Record<string, string>> {
   };
 }
 
-export async function parseTaskWithAi(text: string): Promise<{ data: AiParsedTask; engine: string }> {
+export async function parseTaskWithAi(
+  text: string,
+  currentTab?: TaskTab
+): Promise<{ data: AiParsedTask; engine: string }> {
   if (CLOUD_RUN_URL) {
     try {
       const headers = await getAuthHeader();
@@ -173,6 +176,7 @@ export async function parseTaskWithAi(text: string): Promise<{ data: AiParsedTas
         body: JSON.stringify({
           text,
           currentIso: toLocalIsoWithOffset(new Date()),
+          currentTab: currentTab || 'individual',
         }),
       });
       if (res.ok) {

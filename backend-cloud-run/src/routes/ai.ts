@@ -1,5 +1,4 @@
 import { Router, Response } from 'express';
-import { GoogleGenAI, Type } from '@google/genai';
 import { AuthenticatedRequest, requireFirebaseAuth } from '../middleware/auth.js';
 
 export const aiRouter = Router();
@@ -7,31 +6,85 @@ export const aiRouter = Router();
 const LUCIDE_ICONS = [
   'ClipboardCheck',
   'Tag',
+  'Store',
+  'Shirt',
   'Package',
-  'ShoppingBag',
-  'Sparkles',
-  'AlertTriangle',
+  'CreditCard',
   'Megaphone',
   'Users',
-  'CreditCard',
-  'FileText',
-  'CalendarClock',
-  'Store',
-  'Truck',
-  'Shirt',
   'Smartphone',
-  'CheckCircle2',
+  'Truck',
+  'FileText',
+  'AlertTriangle',
+  'CalendarClock',
+  'ShoppingBag',
 ];
 
-function getGenAiClient(): GoogleGenAI {
-  if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()) {
-    return new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY.trim() });
+// Cascata resiliente de modelos Gemini ativos (troca instantânea sem p-retry lento em caso de pico 503)
+const GEMINI_MODEL_CASCADE = [
+  'gemini-3-flash-preview',
+  'gemini-3.6-flash',
+  'gemini-3.8-flash',
+  'gemini-flash-lite-latest',
+];
+
+async function callGeminiGenerate(params: {
+  prompt: string;
+  jsonSchema?: Record<string, unknown>;
+  timeoutMs?: number;
+}): Promise<{ text: string; model: string }> {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY ausente');
   }
-  return new GoogleGenAI({
-    vertexai: true,
-    project: process.env.GCP_PROJECT_ID || 'golden-formula-bv7sv',
-    location: process.env.GCP_VERTEX_LOCATION || 'us-central1',
-  });
+
+  let lastErr: unknown = null;
+  for (const model of GEMINI_MODEL_CASCADE) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), params.timeoutMs || 5500);
+    try {
+      const generationConfig: Record<string, unknown> = {
+        temperature: 0.1,
+      };
+      if (params.jsonSchema) {
+        generationConfig.responseMimeType = 'application/json';
+        generationConfig.responseSchema = params.jsonSchema;
+      }
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
+            generationConfig,
+          }),
+        }
+      );
+      clearTimeout(timer);
+
+      if (!res.ok) {
+        const errBody = await res.text();
+        lastErr = new Error(`${model} HTTP ${res.status}: ${errBody.slice(0, 160)}`);
+        continue;
+      }
+
+      const data: any = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const textPart = parts.find((p: any) => typeof p?.text === 'string' && !p?.thought) || parts[0];
+      const text = String(textPart?.text || '').trim();
+      if (text) {
+        return { text, model };
+      }
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+    }
+  }
+
+  throw lastErr || new Error('Todos os modelos Gemini indisponíveis no momento');
 }
 
 function normalize(str: string): string {
@@ -43,17 +96,19 @@ function normalize(str: string): string {
 
 function inferLucideIcon(raw: string): string {
   const n = normalize(raw);
+  if (n.includes('medico') || n.includes('consulta') || n.includes('dentista') || n.includes('exame') || n.includes('agend') || n.includes('compromisso')) return 'CalendarClock';
   if (n.includes('prec') || n.includes('etiqueta') || n.includes('cartaz') || n.includes('oferta')) return 'Tag';
-  if (n.includes('estoque') || n.includes('caixa') || n.includes('mercadoria') || n.includes('receb')) return 'Package';
+  if (n.includes('estoque') || n.includes('mercadoria') || n.includes('receb')) return 'Package';
   if (n.includes('caminhao') || n.includes('entrega') || n.includes('frete') || n.includes('cd')) return 'Truck';
   if (n.includes('arara') || n.includes('roupa') || n.includes('moda') || n.includes('cabide') || n.includes('vestuario')) return 'Shirt';
-  if (n.includes('celular') || n.includes('tablet') || n.includes('eletron')) return 'Smartphone';
-  if (n.includes('crediario') || n.includes('cartao') || n.includes('pix') || n.includes('pdv')) return 'CreditCard';
+  if (n.includes('celular') || n.includes('tablet') || n.includes('eletron') || n.includes('video')) return 'Smartphone';
+  if (n.includes('crediario') || n.includes('cartao') || n.includes('pix') || n.includes('pdv') || n.includes('caixa')) return 'CreditCard';
   if (n.includes('reuniao') || n.includes('equipe') || n.includes('grupo') || n.includes('alinhamento')) return 'Users';
-  if (n.includes('aviso') || n.includes('comunicado') || n.includes('informe') || n.includes('avisar')) return 'Megaphone';
+  if (n.includes('aviso') || n.includes('comunicado') || n.includes('informe') || n.includes('ci ')) return 'Megaphone';
   if (n.includes('relatorio') || n.includes('planilha') || n.includes('pdf') || n.includes('documento')) return 'FileText';
   if (n.includes('urgente') || n.includes('atras') || n.includes('critico')) return 'AlertTriangle';
   if (n.includes('loja') || n.includes('vitrine') || n.includes('setor') || n.includes('lar')) return 'Store';
+  if (n.includes('venda') || n.includes('meta')) return 'ShoppingBag';
   return 'ClipboardCheck';
 }
 
@@ -65,9 +120,10 @@ function getBrazilNowParts(baseIso?: string): {
   minute: number;
   offsetStr: string;
 } {
-  // Se o cliente já enviou ISO local com offset (ex: 2026-12-08T08:05:00-03:00), preserva exatamente os dígitos locais!
   if (baseIso) {
-    const m = baseIso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2})?([+-]\d{2}:\d{2})$/);
+    const m = baseIso.match(
+      /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2})?([+-]\d{2}:\d{2})$/
+    );
     if (m) {
       return {
         year: parseInt(m[1], 10),
@@ -79,7 +135,6 @@ function getBrazilNowParts(baseIso?: string): {
       };
     }
   }
-  // Converte UTC para America/Sao_Paulo (-03:00)
   const d = baseIso ? new Date(baseIso) : new Date();
   const safe = Number.isNaN(d.getTime()) ? new Date() : d;
   const br = new Date(safe.getTime() - 3 * 60 * 60 * 1000);
@@ -93,65 +148,91 @@ function getBrazilNowParts(baseIso?: string): {
   };
 }
 
-function formatIsoWithOffset(
+function formatLocalDateTime(
   year: number,
   month1: number,
   day: number,
   hour: number,
-  minute: number,
-  offsetStr = '-03:00'
+  minute: number
 ): string {
-  // Normaliza overflow de dias/meses usando UTC puro sem interferência do fuso do servidor
   const norm = new Date(Date.UTC(year, month1 - 1, day, hour, minute, 0));
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${norm.getUTCFullYear()}-${pad(norm.getUTCMonth() + 1)}-${pad(
     norm.getUTCDate()
-  )}T${pad(norm.getUTCHours())}:${pad(norm.getUTCMinutes())}:00${offsetStr}`;
+  )}T${pad(norm.getUTCHours())}:${pad(norm.getUTCMinutes())}`;
 }
 
-function detectNotificationIntent(text: string): {
-  notifyEnabled: boolean;
-  reminderOffsetsMin: number[];
-} {
-  const n = normalize(text);
-  const wantsOneHourBefore =
-    /\b(1|uma)\s*(h|hora)\s*antes\b/.test(n) || n.includes('1h antes');
-  const wantsOnTime =
-    n.includes('no horario') || n.includes('na hora') || n.includes('pontualmente');
-  const wantsOverdue =
-    n.includes('atraso') || n.includes('30 min') || n.includes('meia hora depois');
-  const wantsNotify =
-    wantsOneHourBefore ||
-    wantsOnTime ||
-    wantsOverdue ||
-    /\b(lembre|lembrar|lembrete|notifica|notifique|avise|avisar|alerta|push)\b/.test(n);
-
-  if (!wantsNotify) {
-    return { notifyEnabled: false, reminderOffsetsMin: [] };
+function mapDestinoToTab(
+  destino: string | undefined,
+  currentTab?: string
+): 'ci' | 'group' | 'store' | 'individual' {
+  const d = (destino || '').trim().toUpperCase();
+  if (d === "CI'S" || d === 'CIS' || d === 'CI') return 'ci';
+  if (d === 'GGL' || d === 'GRUPO') return 'group';
+  if (d === 'LOJA' || d === 'STORE') return 'store';
+  if (d === 'EU' || d === 'INDIVIDUAL') return 'individual';
+  if (
+    currentTab === 'ci' ||
+    currentTab === 'group' ||
+    currentTab === 'store' ||
+    currentTab === 'individual'
+  ) {
+    return currentTab;
   }
-
-  const offsets: number[] = [];
-  if (wantsOneHourBefore) offsets.push(-60);
-  if (wantsOnTime) offsets.push(0);
-  if (wantsOverdue) offsets.push(30);
-  if (offsets.length === 0) offsets.push(0);
-
-  return { notifyEnabled: true, reminderOffsetsMin: offsets };
+  return 'individual';
 }
 
-function fallbackParseTask(text: string, baseIso?: string) {
+function mapTabToDestinoLabel(tab?: string): "CI's" | 'GGL' | 'LOJA' | 'Eu' {
+  if (tab === 'ci') return "CI's";
+  if (tab === 'group') return 'GGL';
+  if (tab === 'store') return 'LOJA';
+  return 'Eu';
+}
+
+function mapQuandoToOffsets(
+  gerarPush: boolean,
+  quando?: string
+): number[] {
+  if (!gerarPush) return [];
+  if (quando === '1h_antes') return [-60];
+  if (quando === 'atraso_30m') return [30];
+  return [0];
+}
+
+function cleanSpokenFillers(raw: string): string {
+  const cleaned = raw
+    .replace(/\b(é+|né|tipo assim|assim|então)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const cap = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  return /[.!?]$/.test(cap) ? cap : `${cap}.`;
+}
+
+/**
+ * Fallback local determinístico inteligente (caso a rede oscile),
+ * capaz de diferenciar horário de lembrete vs horário real do compromisso.
+ */
+function fallbackParseTask(
+  text: string,
+  baseIso?: string,
+  currentTab?: string
+) {
   const ref = getBrazilNowParts(baseIso);
   let year = ref.year;
   let month = ref.month;
   let day = ref.day;
-  let hour = Math.min(22, ref.hour + 1);
-  let minute = 0;
   const n = normalize(text);
 
+  let hasDateOrTime = false;
   if (n.includes('depois de amanha')) {
     day += 2;
+    hasDateOrTime = true;
   } else if (n.includes('amanha')) {
     day += 1;
+    hasDateOrTime = true;
+  } else if (n.includes('hoje')) {
+    hasDateOrTime = true;
   } else {
     const dateMatch = text.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
     if (dateMatch) {
@@ -163,88 +244,157 @@ function fallbackParseTask(text: string, baseIso?: string) {
             ? 2000 + parseInt(dateMatch[3], 10)
             : parseInt(dateMatch[3], 10);
       }
+      hasDateOrTime = true;
     }
   }
 
-  // Suporta "10:00", "10h", "10h30", "10 horas", "às 10 da manhã"
-  const timeMatch =
-    n.match(/(?:as|a|\b)(\d{1,2})\s*(?:h|:)\s*(\d{2})?\b/) ||
-    n.match(/(?:as|a|\b)(\d{1,2})\s*horas?(?:\s*e\s*(\d{1,2}))?\b/) ||
-    n.match(/\bas\s+(\d{1,2})(?:\s+da\s+(?:manha|tarde|noite))?\b/);
-  if (timeMatch) {
-    let h = Math.min(23, Math.max(0, parseInt(timeMatch[1], 10)));
-    const m = timeMatch[2] ? Math.min(59, Math.max(0, parseInt(timeMatch[2], 10))) : 0;
-    if (h >= 1 && h <= 11 && (n.includes('da tarde') || n.includes('da noite'))) {
+  // Extrai TODOS os horários mencionados na fala para diferenciar [horário de lembrete] vs [horário real do evento]
+  const timeRegex =
+    /(?:as|a|\b)(\d{1,2})\s*(?:(?:h|:)\s*(\d{2})?|horas?(?:\s*e\s*(\d{1,2}))?)(?:\s+da\s+(manha|tarde|noite))?\b/g;
+  const foundTimes: Array<{ hour: number; minute: number; index: number }> = [];
+  let match: RegExpExecArray | null;
+  while ((match = timeRegex.exec(n)) !== null) {
+    // Evita confundir "1 hora antes" com "1 hora" de relógio
+    const after = n.slice(match.index + match[0].length, match.index + match[0].length + 10);
+    if (/^\s*antes\b/.test(after)) continue;
+    let h = parseInt(match[1], 10);
+    if (h > 23) continue;
+    const m = match[2]
+      ? parseInt(match[2], 10)
+      : match[3]
+      ? parseInt(match[3], 10)
+      : 0;
+    const period = match[4] || '';
+    if (h >= 1 && h <= 11 && (period === 'tarde' || period === 'noite')) {
       h += 12;
     }
-    hour = h;
-    minute = m;
+    foundTimes.push({ hour: h, minute: Math.min(59, m), index: match.index });
+  }
+
+  let eventHour = Math.min(22, ref.hour + 1);
+  let eventMin = 0;
+  let reminderHour: number | null = null;
+  let reminderMin: number | null = null;
+
+  if (foundTimes.length >= 2 && /\b(lembre|lembra|avise|avisa|notifique|alerta)\b/.test(n)) {
+    // Ex: "Me lembre às 10:00 ... tenho médico às 11:00" -> 1º é lembrete, último é o evento real!
+    reminderHour = foundTimes[0].hour;
+    reminderMin = foundTimes[0].minute;
+    eventHour = foundTimes[foundTimes.length - 1].hour;
+    eventMin = foundTimes[foundTimes.length - 1].minute;
+    hasDateOrTime = true;
+  } else if (foundTimes.length === 1) {
+    eventHour = foundTimes[0].hour;
+    eventMin = foundTimes[0].minute;
+    hasDateOrTime = true;
   } else if (n.includes('meio dia') || n.includes('meio-dia')) {
-    hour = 12;
-  } else if (n.includes('manha')) {
-    hour = 9;
-  } else if (n.includes('tarde')) {
-    hour = 14;
-  } else if (n.includes('fechamento') || n.includes('noite')) {
-    hour = 19;
+    eventHour = 12;
+    hasDateOrTime = true;
   }
 
-  let priority: 'alta' | 'media' | 'baixa' = 'media';
+  const prazo = hasDateOrTime
+    ? `${formatLocalDateTime(year, month, day, eventHour, eventMin)}${ref.offsetStr}`
+    : null;
+
+  const gerarPush =
+    reminderHour !== null ||
+    /\b(1|uma|\d+)\s*(h|hora|horas)\s*antes\b/.test(n) ||
+    n.includes('nao posso esquecer') ||
+    n.includes('avisar todo') ||
+    n.includes('avisar o grupo') ||
+    /\b(lembre|lembrar|lembrete|notifica|notifique|avise|avisar|alerta|push)\b/.test(n);
+
+  let quandoNotificar: 'no_horario' | '1h_antes' | 'atraso_30m' = 'no_horario';
+  let extraReminderNote = '';
+
+  if (reminderHour !== null && reminderMin !== null) {
+    const diffMin = eventHour * 60 + eventMin - (reminderHour * 60 + reminderMin);
+    if (diffMin >= 30) {
+      quandoNotificar = '1h_antes';
+      if (diffMin !== 60) {
+        const pad = (x: number) => String(x).padStart(2, '0');
+        extraReminderNote = ` Lembrete solicitado para as ${pad(reminderHour)}:${pad(reminderMin)}.`;
+      }
+    } else if (diffMin <= -15) {
+      quandoNotificar = 'atraso_30m';
+    }
+  } else if (/\b(1|uma|\d+)\s*(h|hora|horas)\s*antes\b/.test(n) || n.includes('1h antes')) {
+    quandoNotificar = '1h_antes';
+  } else if (n.includes('atraso') || n.includes('30 min')) {
+    quandoNotificar = 'atraso_30m';
+  }
+
+  let prioridade: 'alta' | 'media' | 'baixa' = 'media';
   if (n.includes('prioridade alta') || n.includes('urgente') || n.includes('critico') || n.includes('imediato')) {
-    priority = 'alta';
+    prioridade = 'alta';
   } else if (n.includes('prioridade baixa') || n.includes('quando puder') || n.includes('sem pressa')) {
-    priority = 'baixa';
+    prioridade = 'baixa';
   }
 
-  const isGroup =
-    n.includes('grupo') ||
-    n.includes('equipe') ||
-    n.includes('todos') ||
-    n.includes('loja toda') ||
-    n.includes('avisar todo');
+  const perene =
+    n.includes('perene') ||
+    n.includes('tarefa fixa') ||
+    n.includes('todo dia') ||
+    n.includes('diaria') ||
+    n.includes('recorrente');
+
+  let targetTab = mapDestinoToTab(undefined, currentTab);
+  if (n.includes('comunicado interno') || /\bci\b/.test(n)) targetTab = 'ci';
+  else if (n.includes('grupo') || n.includes('ggl') || n.includes('regional') || n.includes('avisar todo')) targetTab = 'group';
+  else if (n.includes('loja toda') || n.includes('equipe da loja')) targetTab = 'store';
 
   const forceRead =
     n.includes('ciente') ||
     n.includes('leitura obrigatoria') ||
     n.includes('confirmar leitura');
 
-  const { notifyEnabled, reminderOffsetsMin } = detectNotificationIntent(text);
-
-  // Remove frases de comando, data, horário e instruções de notificação — deixando APENAS o assunto central
-  let cleanedTitle = text
-    // Corta cláusulas de pedido de alerta/notificação do meio até o fim
+  let titulo = text
     .replace(/\b(e\s+)?(quero\s+que\s+(voc[êe]\s+)?)?(me\s+)?(envie|enviar|mande|mandar|gere|gerar|dispare|disparar|notifique|avise)\s+(para\s+mim\s+|pra\s+mim\s+)?(uma?\s+)?(notifica[çc][ãa]o|alerta|lembrete|push).*$/gi, ' ')
     .replace(/\b(por favor|oi|ol[áa])\b/gi, ' ')
     .replace(/\b(agende|agendar|crie|criar|cadastre|cadastrar|marque|marcar|coloque|colocar|anote|anotar)(\s+para\s+mim|\s+pra\s+mim|\s+na\s+agenda)?(\s+que)?\b/gi, ' ')
     .replace(/\b(me\s+)?(lembre|lembra|avise|avisa|notifique|notifica)(\s+de)?(\s+que)?\b/gi, ' ')
-    .replace(/\b(uma|1)\s*(h|hora)\s*antes\b/gi, ' ')
-    .replace(/\b(no\s+hor[áa]rio|na\s+hora|com\s+atraso)\b/gi, ' ')
+    .replace(/\b(uma|\d+)\s*(h|hora|horas)\s*antes\b/gi, ' ')
+    .replace(/\b(no\s+hor[áa]rio|na\s+hora|com\s+atraso|n[ãa]o\s+posso\s+esquecer)\b/gi, ' ')
     .replace(/\b(depois\s+de\s+amanh[ãa]|amanh[ãa]|hoje)\b/gi, ' ')
-    .replace(/\b(eu\s+terei|terei|eu\s+tenho|tenho\s+que|tenho\s+uma?|tenho|preciso\s+de|preciso|vou\s+ter|haver[áa]|vai\s+ter)\b/gi, ' ')
     .replace(/\b[àa]s?\s*\d{1,2}\s*(?:(?:h|:)\s*\d{0,2}|horas?(?:\s*e\s*\d{1,2})?)(\s+da\s+(manh[ãa]|tarde|noite))?\b/gi, ' ')
     .replace(/\bda\s+(manh[ãa]|tarde|noite)\b/gi, ' ')
-    .replace(/\s*(e\s+)?avisar todo o grupo.*$/i, ' ')
-    .replace(/\s*com prioridade (alta|m[eé]dia|baixa).*$/i, ' ')
+    .replace(/\b(eu\s+terei|terei|eu\s+tenho|tenho\s+que|tenho\s+uma?|tenho|preciso\s+de|preciso|vou\s+ter)\b/gi, ' ')
+    .replace(/\s*(e\s+)?avisar todo o (grupo|pessoal|time).*$/i, ' ')
+    .replace(/\s*com prioridade (alta|m[eé]dia|baixa|urgente).*$/i, ' ')
     .replace(/^(que|de|do|da|em|no|na|para|pra|com|um|uma)\s+/i, '')
+    .replace(/\bcom\s+o\s+(dr\.?|doutor|dra\.?|doutora)\s+/gi, 'Dr. ')
     .replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (cleanedTitle.length < 2) {
-    cleanedTitle = text.trim().slice(0, 60);
-  }
-  cleanedTitle = cleanedTitle.charAt(0).toUpperCase() + cleanedTitle.slice(1);
+  if (titulo.length < 2) titulo = text.trim().slice(0, 50);
+  titulo = (titulo.charAt(0).toUpperCase() + titulo.slice(1)).slice(0, 50);
+
+  const icone = inferLucideIcon(text);
+  const descricao = `${cleanSpokenFillers(text)}${extraReminderNote}`.trim();
 
   return {
-    title: cleanedTitle.slice(0, 80),
-    description: '',
-    dueDate: formatIsoWithOffset(year, month, day, hour, minute, ref.offsetStr),
-    priority,
-    targetTab: (isGroup ? 'group' : 'individual') as 'group' | 'individual',
-    suggestedIcon: inferLucideIcon(text),
+    titulo,
+    descricao,
+    prazo,
+    gerarPush,
+    quandoNotificar,
+    prioridade,
+    perene,
+    destino: mapTabToDestinoLabel(targetTab),
+    icone,
+    // Campos legados/internos do frontend
+    title: titulo,
+    description: descricao,
+    dueDate: prazo || `${formatLocalDateTime(year, month, day, eventHour, eventMin)}${ref.offsetStr}`,
+    hasExplicitDueDate: Boolean(prazo),
+    priority: prioridade,
+    isPerennial: perene,
+    targetTab,
+    suggestedIcon: icone,
     forceRead,
-    notifyEnabled,
-    reminderOffsetsMin,
+    notifyEnabled: gerarPush,
+    reminderOffsetsMin: mapQuandoToOffsets(gerarPush, quandoNotificar),
   };
 }
 
@@ -302,138 +452,202 @@ function fallbackSmartFilter(query: string) {
     dateScope,
     forceReadOnly,
     searchKeywords: keywords,
-    explanation: parts.length > 0 ? `Filtro IA ativo: ${parts.join(' • ')}` : 'Exibindo tarefas correspondentes à sua busca',
+    explanation:
+      parts.length > 0
+        ? `Filtro IA ativo: ${parts.join(' • ')}`
+        : 'Exibindo tarefas correspondentes à sua busca',
   };
 }
 
 aiRouter.post('/parse-task', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
-  const { text, currentIso } = req.body || {};
+  const { text, currentIso, currentTab } = req.body || {};
   if (!text || typeof text !== 'string' || !text.trim()) {
     res.status(400).json({ error: 'Informe o comando em linguagem natural (text).' });
     return;
   }
 
   const ref = getBrazilNowParts(typeof currentIso === 'string' ? currentIso : undefined);
-  const referenceLocalIso = formatIsoWithOffset(
-    ref.year,
-    ref.month,
-    ref.day,
-    ref.hour,
-    ref.minute,
-    ref.offsetStr
-  );
-  const localIntent = detectNotificationIntent(text);
+  const referenceLocal = formatLocalDateTime(ref.year, ref.month, ref.day, ref.hour, ref.minute);
+  const defaultDestino = mapTabToDestinoLabel(currentTab);
+
+  const jsonSchema = {
+    type: 'OBJECT',
+    properties: {
+      titulo: { type: 'STRING' },
+      descricao: { type: 'STRING' },
+      prazo: { type: 'STRING', nullable: true },
+      gerarPush: { type: 'BOOLEAN' },
+      quandoNotificar: {
+        type: 'STRING',
+        enum: ['no_horario', '1h_antes', 'atraso_30m'],
+      },
+      prioridade: {
+        type: 'STRING',
+        enum: ['baixa', 'media', 'alta'],
+      },
+      perene: { type: 'BOOLEAN' },
+      destino: {
+        type: 'STRING',
+        enum: ["CI's", 'GGL', 'LOJA', 'Eu'],
+      },
+      icone: {
+        type: 'STRING',
+        enum: LUCIDE_ICONS,
+      },
+      forceRead: { type: 'BOOLEAN' },
+    },
+    required: [
+      'titulo',
+      'descricao',
+      'prazo',
+      'gerarPush',
+      'quandoNotificar',
+      'prioridade',
+      'perene',
+      'destino',
+      'icone',
+      'forceRead',
+    ],
+  };
+
+  const prompt = `Você é o Assistente Executivo Inteligente da Agenda Corporativa Pernambucanas (Português do Brasil).
+Interprete a fala/texto do usuário e extraia um JSON estrito para preencher o modal "Confirmar Tarefa".
+
+Data/hora atual do dispositivo do usuário: ${referenceLocal} (fuso ${ref.offsetStr})
+Aba atual selecionada pelo usuário: "${defaultDestino}"
+Entrada falada/digitada: "${text.trim()}"
+
+Siga ESTRITAMENTE estas regras:
+
+1. "titulo" (string, obrigatório):
+   - Resumo curto, limpo e profissional da tarefa (idealmente 3 a 7 palavras, MÁXIMO 50 caracteres).
+   - NUNCA copie a frase falada inteira, saudações, comandos ("me lembre", "agende para mim", "amanhã", "quero que você", "com prioridade alta") ou horários no título.
+   - Exemplo 1: "Me lembre amanhã às 10:00 da manhã tenho médico às 11:00 com o Dr João" -> "Médico Dr. João"
+   - Exemplo 2: "Amanhã às 8h30 conferir precificação do setor de Lar e avisar todo o grupo com prioridade alta" -> "Conferir precificação setor de Lar"
+   - Exemplo 3: "Agende para mim que às 10 horas da manhã eu terei vídeo quero que você me envie um alerta" -> "Videoconferência"
+
+2. "descricao" (string):
+   - Preserve todo o contexto útil ditado pelo usuário em português limpo e profissional (detalhes, nomes, horário real, observações), removendo apenas vícios de fala/hesitações ("é...", "né").
+   - Mesmo se a frase for curta, registre aqui o contexto limpo para referência futura.
+   - Se o usuário pediu um horário de lembrete específico (ex: lembrar às 10:00 para um médico às 11:00, ou lembrar 2h antes), registre essa observação na descrição (ex: "Consulta médica às 11:00 com o Dr. João. Lembrete solicitado para as 10:00.").
+
+3. "prazo" (string no formato exato "YYYY-MM-DDTHH:mm" ou null):
+   - Deve ser SEMPRE a data e o horário REAL do evento/compromisso, e NUNCA o horário do lembrete!
+   - Exemplo: "Me lembre amanhã às 10:00 da manhã tenho médico às 11:00 com o Dr João" (sendo hoje 2026-12-08) -> prazo: "2026-12-09T11:00" (11:00, que é o médico, NÃO 10:00!).
+   - Se o usuário mencionar apenas a data sem hora (ex: "amanhã"), use "09:00". Se mencionar hora sem data, assuma hoje (${referenceLocal.slice(0, 10)}).
+   - Se não mencionar NENHUMA data nem horário, retorne null.
+
+4. "gerarPush" (boolean):
+   - true se o usuário usar expressões como "me lembre", "me avise", "notificar", "alerta", "não posso esquecer", "avisar o grupo" ou definir um horário específico de alerta. Caso contrário, false.
+
+5. "quandoNotificar" ("no_horario" | "1h_antes" | "atraso_30m"):
+   - Calcule a diferença entre o horário do lembrete pedido e o horário real do evento ("prazo"):
+     * Se pedir 1h antes (ex: "1h antes", "uma hora antes", ou pedir para lembrar às 10:00 de um evento às 11:00) -> "1h_antes".
+     * Se pedir antecedência diferente de 1h (ex: 30min ou 2h antes) -> "1h_antes" (opção mais próxima) e anote o horário pedido em "descricao".
+     * Se pedir aviso em caso de atraso -> "atraso_30m".
+     * Se pedir na hora exata ou não especificar antecedência -> "no_horario".
+
+6. "prioridade" ("baixa" | "media" | "alta"):
+   - Se citar "alta", "urgente" ou "crítica" -> "alta". Se citar "baixa" -> "baixa". Se não citar -> "media".
+
+7. "perene" (boolean):
+   - true APENAS se citar tarefa fixa, perene, permanente ou diária sem prazo. Caso contrário, false.
+
+8. "destino" ("CI's" | "GGL" | "LOJA" | "Eu"):
+   - Se for compromisso pessoal (ex: médico, dentista, particular, "pra mim") -> "Eu".
+   - Se citar explicitamente Comunicado Interno / CI -> "CI's".
+   - Se citar explicitamente avisar todo o grupo / GGL / regional -> "GGL".
+   - Se citar explicitamente avisar a loja / equipe da loja -> "LOJA".
+   - Caso não especifique outro destino, mantenha "${defaultDestino}".
+
+9. "icone": escolha o ícone mais compatível entre:
+   - ClipboardCheck (Checklist / Rotina)
+   - Tag (Precificação / Cartaz)
+   - Store (Loja / Setor Lar)
+   - Shirt (Moda / Araras)
+   - Package (Estoque / Recebimento)
+   - CreditCard (Crediário / Caixa)
+   - Megaphone (Comunicado / Informe)
+   - Users (Equipe / Reunião)
+   - Smartphone (Eletrônicos / Digital / Vídeo)
+   - Truck (Logística / CD)
+   - FileText (Relatório / Planilha)
+   - AlertTriangle (Urgência Operacional)
+   - CalendarClock (Prazo / Agendamento / Médico / Compromisso)
+   - ShoppingBag (Vendas / Sacola)
+
+10. "forceRead" (boolean): true somente se pedir confirmação de leitura / "li e estou ciente"; senão false.`;
 
   try {
-    const ai = getGenAiClient();
-    const prompt = `Você é um assistente pessoal executivo inteligente (Português do Brasil) da Agenda Corporativa Pernambucanas.
-Converta o comando falado pelo usuário em uma tarefa limpa e ultra-objetiva — aja como um assistente humano executivo, NUNCA copie a frase ditada.
+    const { text: rawJson, model } = await callGeminiGenerate({
+      prompt,
+      jsonSchema,
+      timeoutMs: 6000,
+    });
 
-Data/hora atual do usuário (fuso ${ref.offsetStr}): ${referenceLocalIso}
-Comando falado: "${text.trim()}"
+    const parsed = JSON.parse(rawJson);
+    if (parsed && typeof parsed.titulo === 'string' && parsed.titulo.trim()) {
+      const titulo = parsed.titulo.trim().slice(0, 60);
+      const descricao = String(parsed.descricao || cleanSpokenFillers(text)).trim();
 
-Regras obrigatórias:
-1. title: título ULTRA-CURTO e DIRETO (2 a 6 palavras, máx 50 caracteres) contendo APENAS o assunto/ação central da tarefa.
-   - PROIBIDO colocar palavras de data ("hoje", "amanhã", "segunda") no título — a data já vai em dueDate.
-   - PROIBIDO colocar horários ("às 10h", "10 horas da manhã", "às 08:00") no título — o horário já vai em dueDate.
-   - PROIBIDO colocar frases de comando ou notificação ("agende para mim", "me lembre", "eu terei", "quero que você me envie um alerta", "uma hora antes").
-   - Exemplos perfeitos:
-     * "Agende para mim que às 10 horas da manhã eu terei vídeo quero que você me envie um alerta" -> title: "Videoconferência" (ou "Vídeo")
-     * "Me lembre que amanhã eu tenho médico às 8:00 da manhã envie uma notificação uma hora antes" -> title: "Consulta médica"
-     * "Amanhã às 14h tenho reunião de resultados com gerentes" -> title: "Reunião de resultados com gerentes"
-2. description: resumo breve apenas se houver detalhes extras relevantes além do título; se o título já resume tudo, retorne "" (string vazia). NUNCA escreva "Criada via Assistente IA".
-3. dueDate: data e HORA DO COMPROMISSO/PRAZO no formato ISO 8601 com o MESMO fuso horário "${ref.offsetStr}" (ex: "2026-12-09T10:00:00${ref.offsetStr}").
-   - NUNCA subtraia 1 hora do dueDate quando o usuário pedir "notificar 1 hora antes"! O dueDate é a hora do evento, e a antecedência vai em reminderOffsetsMin ([-60]).
-   - NUNCA retorne fuso "Z" (UTC). Use sempre "${ref.offsetStr}".
-4. notifyEnabled: true se o usuário pediu para lembrar, notificar, avisar ou enviar alerta/push; caso contrário false.
-5. reminderOffsetsMin: lista de inteiros escolhidos entre [-60, 0, 30]:
-   - -60 = 1 hora antes (use quando pedir "1 hora antes" / "uma hora antes")
-   - 0 = no horário exato (use quando pedir "no horário" ou um lembrete genérico sem antecedência específica)
-   - 30 = 30 minutos após atraso
-   - Se notifyEnabled for false, retorne [].
-6. priority: estritamente "alta", "media" ou "baixa".
-7. targetTab: "group" se mencionar grupo, equipe, GGL ou avisar todos; "store" se mencionar só a loja; caso contrário "individual".
-8. suggestedIcon: escolha 1 ícone da lista [${LUCIDE_ICONS.join(', ')}].
-9. forceRead: true somente se pedir confirmação de leitura / "li e estou ciente"; senão false.`;
-
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-        config: {
-          thinkingConfig: { thinkingBudget: 0 },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              title: { type: Type.STRING },
-              description: { type: Type.STRING },
-              dueDate: { type: Type.STRING },
-              priority: { type: Type.STRING, enum: ['alta', 'media', 'baixa'] },
-              targetTab: { type: Type.STRING, enum: ['group', 'store', 'individual'] },
-              suggestedIcon: { type: Type.STRING },
-              forceRead: { type: Type.BOOLEAN },
-              notifyEnabled: { type: Type.BOOLEAN },
-              reminderOffsetsMin: { type: Type.ARRAY, items: { type: Type.INTEGER } },
-            },
-            required: [
-              'title',
-              'description',
-              'dueDate',
-              'priority',
-              'targetTab',
-              'suggestedIcon',
-              'notifyEnabled',
-              'reminderOffsetsMin',
-            ],
-          },
-        },
-      }),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Gemini timeout')), 8000)),
-    ]);
-
-    const parsed = JSON.parse(response.text || '{}');
-    if (parsed && parsed.title && parsed.dueDate) {
-      // Garante que dueDate nunca chegue com "Z" deslocando -3h no Brasil
-      let safeDueDate = String(parsed.dueDate).trim();
-      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?Z$/i.test(safeDueDate)) {
-        safeDueDate = safeDueDate.replace(/(\.\d+)?Z$/i, ref.offsetStr);
-      } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(safeDueDate)) {
-        safeDueDate = `${safeDueDate}${ref.offsetStr}`;
+      let prazoIsoWithOffset: string | null = null;
+      if (typeof parsed.prazo === 'string' && parsed.prazo.trim() && parsed.prazo !== 'null') {
+        const rawP = parsed.prazo.trim();
+        const m = rawP.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+        if (m) {
+          prazoIsoWithOffset = `${m[1]}:00${ref.offsetStr}`;
+        }
       }
 
-      const rawOffsets = Array.isArray(parsed.reminderOffsetsMin)
-        ? parsed.reminderOffsetsMin
-            .map((v: unknown) => Number(v))
-            .filter((v: number) => v === -60 || v === 0 || v === 30)
-        : [];
-      const finalNotify = Boolean(parsed.notifyEnabled || localIntent.notifyEnabled);
-      const finalOffsets = finalNotify
-        ? rawOffsets.length > 0
-          ? Array.from(new Set(rawOffsets))
-          : localIntent.reminderOffsetsMin.length > 0
-          ? localIntent.reminderOffsetsMin
-          : [0]
-        : [];
+      const gerarPush = Boolean(parsed.gerarPush);
+      const quandoNotificar: 'no_horario' | '1h_antes' | 'atraso_30m' =
+        parsed.quandoNotificar === '1h_antes' || parsed.quandoNotificar === 'atraso_30m'
+          ? parsed.quandoNotificar
+          : 'no_horario';
+      const prioridade: 'baixa' | 'media' | 'alta' =
+        parsed.prioridade === 'alta' || parsed.prioridade === 'baixa'
+          ? parsed.prioridade
+          : 'media';
+      const perene = Boolean(parsed.perene);
+      const targetTab = mapDestinoToTab(parsed.destino, currentTab);
+      const icone = LUCIDE_ICONS.includes(parsed.icone)
+        ? parsed.icone
+        : inferLucideIcon(text);
+      const forceRead = Boolean(parsed.forceRead);
+
+      const defaultFallbackDue = `${formatLocalDateTime(
+        ref.year,
+        ref.month,
+        ref.day,
+        Math.min(22, ref.hour + 1),
+        0
+      )}:00${ref.offsetStr}`;
 
       res.json({
         success: true,
-        engine: 'gemini-2.5-flash',
+        engine: model,
         data: {
-          title: String(parsed.title).trim().slice(0, 90),
-          description: String(parsed.description || '').trim(),
-          dueDate: safeDueDate,
-          priority: ['alta', 'media', 'baixa'].includes(parsed.priority) ? parsed.priority : 'media',
-          targetTab:
-            parsed.targetTab === 'group' || parsed.targetTab === 'store'
-              ? parsed.targetTab
-              : 'individual',
-          suggestedIcon: LUCIDE_ICONS.includes(parsed.suggestedIcon)
-            ? parsed.suggestedIcon
-            : inferLucideIcon(text),
-          forceRead: Boolean(parsed.forceRead),
-          notifyEnabled: finalNotify,
-          reminderOffsetsMin: finalOffsets,
+          titulo,
+          descricao,
+          prazo: prazoIsoWithOffset,
+          gerarPush,
+          quandoNotificar,
+          prioridade,
+          perene,
+          destino: mapTabToDestinoLabel(targetTab),
+          icone,
+          // Campos compatíveis com o frontend
+          title: titulo,
+          description: descricao,
+          dueDate: prazoIsoWithOffset || defaultFallbackDue,
+          hasExplicitDueDate: Boolean(prazoIsoWithOffset),
+          priority: prioridade,
+          isPerennial: perene,
+          targetTab,
+          suggestedIcon: icone,
+          forceRead,
+          notifyEnabled: gerarPush,
+          reminderOffsetsMin: mapQuandoToOffsets(gerarPush, quandoNotificar),
         },
       });
       return;
@@ -445,55 +659,65 @@ Regras obrigatórias:
   res.json({
     success: true,
     engine: 'retail-nlp-fallback',
-    data: fallbackParseTask(text, referenceLocalIso),
+    data: fallbackParseTask(text, currentIso, currentTab),
   });
 });
 
 aiRouter.post('/smart-filter', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
   const { query, currentIso } = req.body || {};
   if (!query || typeof query !== 'string' || !query.trim()) {
-    res.status(400).json({ error: 'Informe o filtro desejado (query).' });
+    res.status(400).json({ error: 'Informe a consulta (query).' });
     return;
   }
 
   const referenceTime = currentIso || new Date().toISOString();
 
   try {
-    const ai = getGenAiClient();
-    const prompt = `Você é o assistente de filtragem inteligente da Agenda Corporativa Pernambucanas.
-Traduza o pedido do colaborador em filtros estruturados.
-Data/hora atual: ${referenceTime}
-Pedido: "${query.trim()}"`;
+    const prompt = `Você é o motor de busca semântica da Agenda Corporativa Pernambucanas.
+Converta a frase do colaborador em filtros estruturados de tarefas.
+Data atual: ${referenceTime}
+Consulta: "${query.trim()}"
 
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              targetTab: { type: Type.STRING, enum: ['group', 'individual', 'all'] },
-              priority: { type: Type.STRING, enum: ['alta', 'media', 'baixa', 'all'] },
-              status: { type: Type.STRING, enum: ['pending', 'done', 'rescheduled', 'all'] },
-              dateScope: { type: Type.STRING, enum: ['today', 'tomorrow', 'overdue', 'all'] },
-              forceReadOnly: { type: Type.BOOLEAN },
-              searchKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
-              explanation: { type: Type.STRING },
-            },
-            required: ['targetTab', 'priority', 'status', 'dateScope', 'forceReadOnly', 'searchKeywords', 'explanation'],
-          },
+Retorne JSON com:
+- targetTab: "group" | "individual" | "all"
+- priority: "alta" | "media" | "baixa" | "all"
+- status: "pending" | "done" | "rescheduled" | "all"
+- dateScope: "today" | "tomorrow" | "overdue" | "all"
+- forceReadOnly: boolean
+- searchKeywords: array de palavras-chave substantivas (sem acentos, minúsculas) ou [] se a busca for só por status/prioridade/data
+- explanation: frase amigável em português explicando o filtro aplicado (ex: "Exibindo tarefas urgentes do grupo pendentes para hoje").`;
+
+    const { text: rawJson, model } = await callGeminiGenerate({
+      prompt,
+      jsonSchema: {
+        type: 'OBJECT',
+        properties: {
+          targetTab: { type: 'STRING', enum: ['group', 'individual', 'all'] },
+          priority: { type: 'STRING', enum: ['alta', 'media', 'baixa', 'all'] },
+          status: { type: 'STRING', enum: ['pending', 'done', 'rescheduled', 'all'] },
+          dateScope: { type: 'STRING', enum: ['today', 'tomorrow', 'overdue', 'all'] },
+          forceReadOnly: { type: 'BOOLEAN' },
+          searchKeywords: { type: 'ARRAY', items: { type: 'STRING' } },
+          explanation: { type: 'STRING' },
         },
-      }),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Gemini timeout')), 6500)),
-    ]);
+        required: [
+          'targetTab',
+          'priority',
+          'status',
+          'dateScope',
+          'forceReadOnly',
+          'searchKeywords',
+          'explanation',
+        ],
+      },
+      timeoutMs: 5500,
+    });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = JSON.parse(rawJson);
     if (parsed && parsed.targetTab) {
       res.json({
         success: true,
-        engine: 'gemini-2.5-flash',
+        engine: model,
         data: parsed,
       });
       return;
@@ -528,14 +752,9 @@ function fallbackPolishPtBr(raw: string): string {
   return lines.join('\n');
 }
 
-/**
- * POST /api/ai/polish-text
- * Revisa e corrige anotações ditadas por voz em Português do Brasil profissional
- * (pontuação, ortografia, acentuação, remoção de palavras dobradas), sem inventar informações.
- */
 aiRouter.post('/polish-text', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
   const text = String(req.body?.text || '').trim();
-  const mode = String(req.body?.mode || 'notes'); // 'notes' | 'commitments'
+  const mode = String(req.body?.mode || 'notes');
   const storeLabel = String(req.body?.storeLabel || '').trim();
 
   if (!text) {
@@ -546,7 +765,6 @@ aiRouter.post('/polish-text', requireFirebaseAuth, async (req: AuthenticatedRequ
   const trimmed = text.slice(0, 12000);
 
   try {
-    const ai = getGenAiClient();
     const styleInstruction =
       mode === 'commitments'
         ? 'Organize como lista de compromissos objetivos, um compromisso por linha (sem numeração ou marcadores extras), prontos para cobrança na próxima visita.'
@@ -570,21 +788,15 @@ Texto original:
 ${trimmed}
 """`;
 
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Gemini polish timeout')), 9500)
-      ),
-    ]);
+    const { text: polished, model } = await callGeminiGenerate({
+      prompt,
+      timeoutMs: 8000,
+    });
 
-    const polished = (response.text || '').trim();
     if (polished) {
       res.json({
         success: true,
-        engine: 'gemini-2.5-flash',
+        engine: model,
         polishedText: polished,
       });
       return;
