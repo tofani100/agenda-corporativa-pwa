@@ -7,6 +7,9 @@ import {
   Eye,
   RotateCcw,
   Pin,
+  ChevronUp,
+  ChevronDown,
+  GripVertical,
 } from 'lucide-react';
 import { DisplayTask } from '../types';
 import { DynamicTaskIcon } from '../utils/lucideIconMap';
@@ -16,12 +19,32 @@ interface TaskRowProps {
   task: DisplayTask;
   onToggleDone: (task: DisplayTask) => void;
   onSelectTask: (task: DisplayTask) => void;
+  canReorder?: boolean;
+  isFirst?: boolean;
+  isLast?: boolean;
+  isDragging?: boolean;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  onDragStartTask?: () => void;
+  onDragOverTask?: (e: React.DragEvent) => void;
+  onDropTask?: () => void;
+  onDragEndTask?: () => void;
 }
 
 export const TaskRow: React.FC<TaskRowProps> = ({
   task,
   onToggleDone,
   onSelectTask,
+  canReorder = false,
+  isFirst = false,
+  isLast = false,
+  isDragging = false,
+  onMoveUp,
+  onMoveDown,
+  onDragStartTask,
+  onDragOverTask,
+  onDropTask,
+  onDragEndTask,
 }) => {
   const { isAdminMode } = useAdminMode();
 
@@ -51,6 +74,11 @@ export const TaskRow: React.FC<TaskRowProps> = ({
 
   return (
     <div
+      draggable={canReorder}
+      onDragStart={canReorder ? onDragStartTask : undefined}
+      onDragOver={canReorder ? onDragOverTask : undefined}
+      onDrop={canReorder ? onDropTask : undefined}
+      onDragEnd={canReorder ? onDragEndTask : undefined}
       onClick={() => onSelectTask(task)}
       role="button"
       tabIndex={0}
@@ -61,6 +89,8 @@ export const TaskRow: React.FC<TaskRowProps> = ({
         }
       }}
       className={`group flex items-center gap-2 sm:gap-2.5 px-2.5 sm:px-3 h-[52px] py-1 bg-white border rounded-xl transition cursor-pointer select-none ${
+        isDragging ? 'opacity-50 ring-2 ring-[#B91C1C]' : ''
+      } ${
         isGlobalAdminRow
           ? 'border-red-300 hover:border-[#B91C1C] bg-white/95'
           : needsForceRead
@@ -70,6 +100,14 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           : 'border-slate-200 hover:border-[#0044CC]/50 shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
       }`}
     >
+      {canReorder && (
+        <span
+          title="Arraste para reordenar ou use as setas à direita"
+          className="hidden sm:flex items-center justify-center text-red-400 cursor-grab active:cursor-grabbing shrink-0 -ml-1"
+        >
+          <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
+        </span>
+      )}
       {/* 1. [Checkbox compacto ou Pin fixo para tarefas Perenes] */}
       {isPerennial ? (
         <span
@@ -195,6 +233,41 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           />
         ) : (
           <span className="hidden sm:block w-2 h-2 rounded-full bg-[#64748B]/50" title="Pendente" />
+        )}
+
+        {/* Controles compactos de reordenação no Modo Admin (1 toque no mobile e desktop) */}
+        {canReorder && (
+          <div
+            className="flex flex-col items-center justify-center gap-0.5 ml-0.5 pl-1 border-l border-red-200/80 shrink-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              disabled={isFirst}
+              onClick={(e) => {
+                e.stopPropagation();
+                onMoveUp?.();
+              }}
+              aria-label={`Subir posição de ${task.title}`}
+              title="Mover para cima"
+              className="p-0.5 rounded-sm bg-red-50 hover:bg-red-100 text-[#B91C1C] disabled:opacity-25 disabled:cursor-default cursor-pointer transition"
+            >
+              <ChevronUp className="w-3.5 h-3.5 stroke-[2.75]" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={isLast}
+              onClick={(e) => {
+                e.stopPropagation();
+                onMoveDown?.();
+              }}
+              aria-label={`Descer posição de ${task.title}`}
+              title="Mover para baixo"
+              className="p-0.5 rounded-sm bg-red-50 hover:bg-red-100 text-[#B91C1C] disabled:opacity-25 disabled:cursor-default cursor-pointer transition"
+            >
+              <ChevronDown className="w-3.5 h-3.5 stroke-[2.75]" aria-hidden="true" />
+            </button>
+          </div>
         )}
       </div>
     </div>

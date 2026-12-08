@@ -111,6 +111,7 @@ export interface SharedTask {
   forceRead: boolean;
   isPerennial?: boolean;
   notifyEnabled?: boolean;
+  sortOrder?: number | null;
   reminders: Date[];
   attachments: AttachmentMeta[];
   createdBy: string;
@@ -150,6 +151,7 @@ export interface IndividualTask {
   status: TaskStatus;
   isPerennial?: boolean;
   notifyEnabled?: boolean;
+  sortOrder?: number | null;
   reminders?: Date[];
   attachments: AttachmentMeta[];
   completedAt?: Date | null;
@@ -173,6 +175,7 @@ export interface DisplayTask {
   forceRead: boolean;
   isPerennial?: boolean;
   notifyEnabled?: boolean;
+  sortOrder?: number | null;
   readAt: Date | null;
   completedAt: Date | null;
   reminders: Date[];

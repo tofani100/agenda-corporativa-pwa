@@ -12,6 +12,7 @@ import {
   orderBy,
   Timestamp,
   serverTimestamp,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   Megaphone,
@@ -208,6 +209,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const [activeSmartFilter, setActiveSmartFilter] = useState<AiSmartFilter | null>(null);
   const [aiDirectOpenState, setAiDirectOpen] = useState<boolean>(false);
+  const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
 
   // 0. Escuta Comunicados Internos (CI's) da GGL (mesma estrutura de GGL)
   useEffect(() => {
@@ -236,6 +238,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
           notifyEnabled: Boolean(d.notifyEnabled),
+          sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
             : [],
@@ -278,6 +281,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
           notifyEnabled: Boolean(d.notifyEnabled),
+          sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
             : [],
@@ -322,6 +326,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
           notifyEnabled: Boolean(d.notifyEnabled),
+          sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
             : [],
@@ -383,6 +388,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           status: d.status || 'pending',
           isPerennial: Boolean(d.isPerennial),
           notifyEnabled: Boolean(d.notifyEnabled),
+          sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
             : [],
@@ -414,6 +420,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         forceRead: gt.forceRead,
         isPerennial: Boolean(gt.isPerennial),
         notifyEnabled: Boolean(gt.notifyEnabled),
+        sortOrder: gt.sortOrder ?? null,
         readAt: ov?.readAt || null,
         completedAt: ov?.completedAt || null,
         reminders: gt.reminders,
@@ -470,6 +477,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       forceRead: false,
       isPerennial: Boolean(it.isPerennial),
       notifyEnabled: Boolean(it.notifyEnabled),
+      sortOrder: it.sortOrder ?? null,
       readAt: null,
       completedAt: it.completedAt || null,
       reminders: it.reminders || [],
@@ -496,6 +504,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         forceRead: ct.forceRead,
         isPerennial: Boolean(ct.isPerennial),
         notifyEnabled: Boolean(ct.notifyEnabled),
+        sortOrder: ct.sortOrder ?? null,
         readAt: ov?.readAt || null,
         completedAt: ov?.completedAt || null,
         reminders: ct.reminders,
@@ -581,6 +590,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
       if (a.status !== 'done' && b.status === 'done') return -1;
       if (activeSmartFilter && priorityRank[a.priority] !== priorityRank[b.priority]) {
         return priorityRank[a.priority] - priorityRank[b.priority];
+      }
+      if (!activeSmartFilter) {
+        const aHas = typeof a.sortOrder === 'number';
+        const bHas = typeof b.sortOrder === 'number';
+        if (aHas && bHas && a.sortOrder !== b.sortOrder) {
+          return (a.sortOrder as number) - (b.sortOrder as number);
+        }
+        if (aHas && !bHas) return -1;
+        if (!aHas && bHas) return 1;
       }
       return a.effectiveDueDate.getTime() - b.effectiveDueDate.getTime();
     });
@@ -1078,6 +1096,59 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setFormOpen(true);
   };
 
+  const canReorderCurrentTab = Boolean(
+    isAdminMode &&
+      !activeSmartFilter &&
+      visibleTasks.length > 1 &&
+      ((activeTab === 'ci' && canEditCiGlobal) ||
+        (activeTab === 'group' && canEditGroupGlobal) ||
+        activeTab === 'individual')
+  );
+
+  const handleReorderVisibleTasks = async (fromIdx: number, toIdx: number) => {
+    if (
+      !profile ||
+      !canReorderCurrentTab ||
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= visibleTasks.length ||
+      toIdx >= visibleTasks.length
+    ) {
+      return;
+    }
+
+    const reordered = [...visibleTasks];
+    const [moved] = reordered.splice(fromIdx, 1);
+    reordered.splice(toIdx, 0, moved);
+
+    try {
+      const batch = writeBatch(db);
+      reordered.forEach((item, idx) => {
+        const orderVal = idx * 10;
+        if (item.source === 'ci') {
+          batch.update(doc(db, 'ci_tasks', item.id), {
+            sortOrder: orderVal,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (item.source === 'group') {
+          batch.update(doc(db, 'group_tasks', item.id), {
+            sortOrder: orderVal,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (item.source === 'individual') {
+          batch.update(doc(db, 'users', profile.uid, 'individual_tasks', item.id), {
+            sortOrder: orderVal,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      await batch.commit();
+    } catch (err) {
+      console.error('[Reorder Tasks Error]:', err);
+    }
+  };
+
   const visibleTabsCount =
     (hasCiAccess ? 1 : 0) + (hasGroupAccess ? 1 : 0) + (hasStoreAccess ? 1 : 0) + 1;
 
@@ -1418,12 +1489,29 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         ) : (
           <div className="space-y-1.5">
-            {visibleTasks.map((task) => (
+            {visibleTasks.map((task, idx) => (
               <TaskRow
                 key={`${task.source}-${task.id}`}
                 task={task}
                 onToggleDone={handleToggleDone}
                 onSelectTask={(t) => setSelectedTaskId({ id: t.id, source: t.source })}
+                canReorder={canReorderCurrentTab}
+                isFirst={idx === 0}
+                isLast={idx === visibleTasks.length - 1}
+                isDragging={draggingIdx === idx}
+                onMoveUp={() => void handleReorderVisibleTasks(idx, idx - 1)}
+                onMoveDown={() => void handleReorderVisibleTasks(idx, idx + 1)}
+                onDragStartTask={() => setDraggingIdx(idx)}
+                onDragOverTask={(e) => {
+                  e.preventDefault();
+                }}
+                onDropTask={() => {
+                  if (draggingIdx !== null && draggingIdx !== idx) {
+                    void handleReorderVisibleTasks(draggingIdx, idx);
+                  }
+                  setDraggingIdx(null);
+                }}
+                onDragEndTask={() => setDraggingIdx(null)}
               />
             ))}
           </div>

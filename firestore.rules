@@ -106,6 +106,7 @@ rules_version = '2';
 //      - notifyEnabled: bool (optional)
 //      - reminders: list (optional, <= 10 items)
 //      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
+//      - sortOrder: number | null (optional, -1000000..1000000)
 //      - completedAt: timestamp | null (optional)
 //      - createdAt: timestamp (required, immutable)
 //      - updatedAt: timestamp | null (optional)
@@ -125,6 +126,7 @@ rules_version = '2';
 //      - notifyEnabled: bool (optional)
 //      - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
 //      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
+//      - sortOrder: number | null (optional, -1000000..1000000)
 //      - createdBy: string (required, must match request.auth.uid on create, immutable)
 //      - createdByName / authorName / userName: string (optional, <= 150 chars)
 //      - createdByEmail / userEmail: string (optional, <= 254 chars)
@@ -187,6 +189,7 @@ rules_version = '2';
 //       - notifyEnabled: bool (optional)
 //       - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
 //       - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
+//       - sortOrder: number | null (optional, -1000000..1000000)
 //       - createdBy: string (required, must match request.auth.uid on create, immutable)
 //       - createdByName / authorName / userName: string (optional, <= 150 chars)
 //       - createdByEmail / userEmail: string (optional, <= 254 chars)
@@ -648,7 +651,7 @@ service cloud.firestore {
         && hasOnlyAllowedFields(data, [
           'title', 'description', 'icon', 'dueDate', 'customDueDate',
           'priority', 'status', 'forceRead', 'isPerennial', 'notifyEnabled', 'reminders', 'attachments',
-          'completedAt', 'createdAt', 'updatedAt', 'uid', 'createdBy'
+          'sortOrder', 'completedAt', 'createdAt', 'updatedAt', 'uid', 'createdBy'
         ])
         && uidUnchanged(data, uid)
         && (!('createdBy' in data) || data.createdBy == uid)
@@ -664,6 +667,7 @@ service cloud.firestore {
         && (!('notifyEnabled' in data) || data.notifyEnabled is bool)
         && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
         && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
+        && (!('sortOrder' in data) || data.sortOrder == null || (data.sortOrder is number && data.sortOrder >= -1000000 && data.sortOrder <= 1000000))
         && isOptionalTimestamp(data, 'completedAt')
         && isOptionalTimestamp(data, 'createdAt')
         && isOptionalTimestamp(data, 'updatedAt');
@@ -674,7 +678,7 @@ service cloud.firestore {
         && hasOnlyAllowedFields(data, [
           'groupId', 'title', 'description', 'icon', 'dueDate',
           'priority', 'forceRead', 'isPerennial', 'notifyEnabled', 'reminders', 'attachments',
-          'createdBy', 'createdByName', 'authorName', 'userName',
+          'sortOrder', 'createdBy', 'createdByName', 'authorName', 'userName',
           'createdByEmail', 'userEmail', 'createdAt', 'updatedAt'
         ])
         && data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 100
@@ -688,6 +692,7 @@ service cloud.firestore {
         && (!('notifyEnabled' in data) || data.notifyEnabled is bool)
         && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
         && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
+        && (!('sortOrder' in data) || data.sortOrder == null || (data.sortOrder is number && data.sortOrder >= -1000000 && data.sortOrder <= 1000000))
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && isOptionalString(data, 'createdByName', 150)
         && isOptionalString(data, 'authorName', 150)
