@@ -30,10 +30,9 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isAdminMode, setIsAdminMode] = useState<boolean>(false);
 
   const isMaster = profile?.role === 'master';
+  // Somente o cargo "Diretor Regional" (além do Gestor Master) acessa a aba Visita e o seletor multi-loja
   const isRegionalDirector = Boolean(
-    !isMaster &&
-      (profile?.role === 'admin' || profile?.jobTitle === 'Diretor Regional') &&
-      profile?.groupId
+    !isMaster && profile?.jobTitle === 'Diretor Regional' && profile?.groupId
   );
   const isStoreManager = Boolean(
     !isMaster &&

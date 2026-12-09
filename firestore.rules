@@ -816,9 +816,20 @@ service cloud.firestore {
     }
 
     function canAccessStoreVisitGroup(groupId) {
-      return isMaster()
-        || isRegionalDirectorInGroup(groupId)
-        || isAdminInGroup(groupId);
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (
+          authDoc.data.get('role', '') == 'master'
+          || (
+            groupId is string
+            && groupId != ''
+            && authDoc.data.get('jobTitle', '') == 'Diretor Regional'
+            && authDoc.data.get('groupId', '') != ''
+            && authDoc.data.get('groupId', '') == groupId
+          )
+        );
     }
 
     // ===============================================================
@@ -1029,7 +1040,7 @@ service cloud.firestore {
         || isRegionalDirectorInGroup(resource.data.get('groupId', ''));
     }
 
-    // Registro de Visitas em Loja (acesso restrito a Master, Diretor Regional do GGL e Admin do GGL)
+    // Registro de Visitas em Loja (acesso restrito exclusivamente a Master e Diretor Regional do GGL)
     match /store_visits/{visitId} {
       allow read: if canAccessStoreVisitGroup(resource.data.get('groupId', ''));
       allow create: if canAccessStoreVisitGroup(request.resource.data.get('groupId', ''))
