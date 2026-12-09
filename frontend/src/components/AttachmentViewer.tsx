@@ -63,7 +63,7 @@ async function fetchPdfBytesWithRetry(
   let lastErr: unknown = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 60000);
+    const timeoutId = setTimeout(() => controller.abort(), 120000);
     try {
       const res = await fetch(url, {
         method: 'GET',

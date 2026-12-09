@@ -631,7 +631,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         <div>
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs font-bold text-slate-700">
-              Anexos ({attachments.length}/10) — Planilha ≤10MB, PDF/Vídeo ≤25MB
+              Anexos ({attachments.length}/10) — Planilha ≤10MB, PDF/Vídeo ≤50MB
             </span>
           </div>
 

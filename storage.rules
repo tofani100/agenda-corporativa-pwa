@@ -4,7 +4,7 @@ service firebase.storage {
     match /attachments/{groupId}/{allPaths=**} {
       allow read: if request.auth != null;
       allow write: if request.auth != null
-                   && request.resource.size < 25 * 1024 * 1024; // máx 25MB
+                   && request.resource.size <= 50 * 1024 * 1024; // máx 50MB
     }
   }
 }

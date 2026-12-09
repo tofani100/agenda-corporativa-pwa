@@ -2,9 +2,10 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { auth, storage } from './firebase';
 import { AttachmentMeta } from '../types';
 
-const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25MB
-const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25MB para PDFs (V-35)
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50MB (V-46)
+const MAX_PDF_BYTES = 50 * 1024 * 1024; // 50MB para PDFs (V-46)
 const MAX_SPREADSHEET_BYTES = 10 * 1024 * 1024; // 10MB para Planilhas e demais docs
+const DIRECT_PROXY_LIMIT_BYTES = 25 * 1024 * 1024; // <= 25MB via proxy atual; > 25MB via GCS V4 Signed URL
 const MAX_IMAGE_PX = 1280;
 const IMAGE_WEBP_QUALITY = 0.75;
 const THUMB_MAX_PX = 220;
@@ -16,16 +17,16 @@ export function validateAttachmentSize(file: File): string | null {
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
 
   if (isVideo && file.size > MAX_VIDEO_BYTES) {
-    return `O vídeo "${file.name}" excede o limite máximo de 25MB.`;
+    return `O vídeo "${file.name}" excede o limite máximo de 50MB.`;
   }
   if (isPdf && file.size > MAX_PDF_BYTES) {
-    return `O PDF "${file.name}" excede o limite máximo de 25MB.`;
+    return `O PDF "${file.name}" excede o limite máximo de 50MB.`;
   }
   if (!isVideo && !isImage && !isPdf && file.size > MAX_SPREADSHEET_BYTES) {
     return `O arquivo "${file.name}" excede o limite de 10MB para planilhas/documentos.`;
   }
   if (file.size > MAX_VIDEO_BYTES) {
-    return `O arquivo "${file.name}" excede o limite máximo de 25MB.`;
+    return `O arquivo "${file.name}" excede o limite máximo de 50MB.`;
   }
   return null;
 }
@@ -105,26 +106,60 @@ async function uploadSingleBlobToStorage(
 ): Promise<string> {
   const cloudRunBase = (import.meta.env.VITE_CLOUD_RUN_URL || '').replace(/\/+$/, '');
 
-  // 1. Tenta upload via proxy autenticado Cloud Run -> Google Cloud Storage (garante CORS para pdf.js + Range streaming de vídeo)
+  // 1. Upload via Cloud Run -> Google Cloud Storage (garante CORS para pdf.js + Range streaming de vídeo)
   if (cloudRunBase && auth.currentUser) {
     try {
       const idToken = await auth.currentUser.getIdToken();
-      const formData = new FormData();
-      formData.append('groupId', groupId);
-      formData.append('file', new File([blob], fileName, { type: contentType }));
 
-      const res = await fetch(`${cloudRunBase}/api/storage/upload`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: formData,
-      });
+      // 1A. Arquivos > 25MB (até 50MB): upload direto ao GCS via Signed URL V4 (contorna limite 32MB do Cloud Run)
+      if (blob.size > DIRECT_PROXY_LIMIT_BYTES) {
+        const signRes = await fetch(`${cloudRunBase}/api/storage/signed-upload-url`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            groupId,
+            fileName,
+            contentType,
+            size: blob.size,
+          }),
+        });
+        if (signRes.ok) {
+          const signJson = await signRes.json();
+          if (signJson?.uploadUrl && signJson?.url) {
+            const putRes = await fetch(signJson.uploadUrl, {
+              method: 'PUT',
+              headers: {
+                'Content-Type': contentType,
+              },
+              body: blob,
+            });
+            if (putRes.ok) {
+              return String(signJson.url);
+            }
+          }
+        }
+      } else {
+        // 1B. Arquivos <= 25MB: fluxo atual já consolidado via proxy Express
+        const formData = new FormData();
+        formData.append('groupId', groupId);
+        formData.append('file', new File([blob], fileName, { type: contentType }));
 
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.url) {
-          return String(json.url);
+        const res = await fetch(`${cloudRunBase}/api/storage/upload`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: formData,
+        });
+
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.url) {
+            return String(json.url);
+          }
         }
       }
     } catch (err) {

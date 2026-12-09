@@ -5,10 +5,11 @@ import { AuthenticatedRequest, requireFirebaseAuth } from '../middleware/auth.js
 
 export const storageRouter = Router();
 
-const MAX_BYTES = 25 * 1024 * 1024; // 25MB (limite estrito do PRD)
+const MAX_DIRECT_PROXY_BYTES = 25 * 1024 * 1024; // 25MB via proxy Express/Cloud Run HTTP/1.1
+const MAX_SIGNED_UPLOAD_BYTES = 50 * 1024 * 1024; // 50MB via GCS V4 Signed URL (contorna limite 32MB do Cloud Run)
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_BYTES },
+  limits: { fileSize: MAX_DIRECT_PROXY_BYTES },
 });
 
 const storage = new Storage();
@@ -91,6 +92,71 @@ storageRouter.post(
       console.error('[Storage Upload Error]:', err?.message);
       res.status(500).json({
         error: 'Falha ao armazenar anexo no Cloud Storage.',
+        details: err?.message,
+      });
+    }
+  }
+);
+
+/**
+ * POST /api/storage/signed-upload-url
+ * Gera URL assinada V4 (PUT direto no Google Cloud Storage) para arquivos grandes entre 25MB e 50MB,
+ * contornando o limite HTTP/1.1 de 32MB do Cloud Run sem consumir RAM do container.
+ */
+storageRouter.post(
+  '/signed-upload-url',
+  requireFirebaseAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const fileName = String(req.body?.fileName || '').trim();
+      const contentType = String(req.body?.contentType || 'application/octet-stream').trim();
+      const size = Number(req.body?.size || 0);
+      const rawGroup = String(req.body?.groupId || 'geral').replace(/[^a-zA-Z0-9_-]/g, '_');
+
+      if (!fileName) {
+        res.status(400).json({ error: 'Nome do arquivo não informado.' });
+        return;
+      }
+      if (!Number.isFinite(size) || size <= 0 || size > MAX_SIGNED_UPLOAD_BYTES) {
+        res.status(400).json({
+          error: 'O arquivo excede o limite máximo permitido de 50MB.',
+        });
+        return;
+      }
+
+      const env = req.authUser?.projectId === 'agenda-pernam-prod' ? 'prod' : 'dev';
+      const safeOriginal = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const objectKey = `attachments/${env}/${rawGroup}/${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}-${safeOriginal}`;
+
+      const bucket = await getAttachmentsBucket();
+      const gcsFile = bucket.file(objectKey);
+
+      const [uploadUrl] = await gcsFile.getSignedUrl({
+        version: 'v4',
+        action: 'write',
+        expires: Date.now() + 15 * 60 * 1000, // 15 min
+        contentType,
+      });
+
+      const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+      const host = req.headers['x-forwarded-host'] || req.headers.host;
+      const publicBase = process.env.PUBLIC_SERVICE_URL || `${proto}://${host}`;
+      const encodedPath = objectKey.split('/').map(encodeURIComponent).join('/');
+      const fileUrl = `${publicBase}/api/storage/object/${encodedPath}`;
+
+      res.json({
+        success: true,
+        uploadUrl,
+        url: fileUrl,
+        storagePath: objectKey,
+        contentType,
+      });
+    } catch (err: any) {
+      console.error('[Storage Signed URL Error]:', err?.message);
+      res.status(500).json({
+        error: 'Falha ao gerar URL de upload direto para arquivo grande.',
         details: err?.message,
       });
     }
