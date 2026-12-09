@@ -193,6 +193,21 @@ storageRouter.get(
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
 
       const range = req.headers.range;
+      // Cloud Run HTTP/1.1 bloqueia respostas > 32 MiB com HTTP 500.
+      // Para arquivos > 25 MB (ex.: PDFs de 40–50 MB), redireciona 302 para URL assinada V4 direta do GCS
+      // (download direto da borda do Google Storage, sem limite de 32 MB e sem consumir RAM do Cloud Run).
+      if (totalSize > MAX_DIRECT_PROXY_BYTES) {
+        const [signedReadUrl] = await gcsFile.getSignedUrl({
+          version: 'v4',
+          action: 'read',
+          expires: Date.now() + 60 * 60 * 1000, // 1 hora
+          responseType: contentType,
+        });
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.redirect(302, signedReadUrl);
+        return;
+      }
+
       if (range && totalSize > 0) {
         const parts = range.replace(/bytes=/, '').split('-');
         const start = parseInt(parts[0], 10);
