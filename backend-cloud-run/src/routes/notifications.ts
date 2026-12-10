@@ -299,13 +299,92 @@ async function processScheduledPushesForProject(projectId: string) {
   let notificationsSent = 0;
   let triggersFired = 0;
 
-  const isUserDoneForTask = async (uid: string, taskId: string): Promise<boolean> => {
+  const isUserDoneForTask = async (
+    uid: string,
+    taskId: string,
+    cycleKey?: string
+  ): Promise<boolean> => {
     try {
       const ov = await fs.doc(`users/${uid}/task_overrides/${taskId}`).get();
-      return ov.exists && ov.data()?.status === 'done';
+      if (!ov.exists) return false;
+      const ovData = ov.data();
+      if (cycleKey) {
+        return Array.isArray(ovData?.completedCycles) && ovData.completedCycles.includes(cycleKey);
+      }
+      return ovData?.status === 'done';
     } catch {
       return false;
     }
+  };
+
+  // Helpers de Recorrência no fuso America/Sao_Paulo (UTC-3)
+  const brNow = new Date(nowMs - 3 * 60 * 60 * 1000);
+  const brYear = brNow.getUTCFullYear();
+  const brMonth = brNow.getUTCMonth();
+  const brDay = brNow.getUTCDate();
+  const brDow = brNow.getUTCDay();
+  const todayBrDayStartMs = Date.UTC(brYear, brMonth, brDay);
+  const todayCycleKey = `${brYear}-${String(brMonth + 1).padStart(2, '0')}-${String(brDay).padStart(2, '0')}`;
+
+  const projectRecurringForToday = (
+    baseDueMs: number,
+    rec: any
+  ): { projectedDueMs: number } | null => {
+    if (!rec || typeof rec !== 'object') return null;
+    const freq = rec.freq;
+    if (freq !== 'daily' && freq !== 'weekdays' && freq !== 'weekly' && freq !== 'monthly') {
+      return null;
+    }
+    const brBase = new Date(baseDueMs - 3 * 60 * 60 * 1000);
+    const baseDayStartMs = Date.UTC(
+      brBase.getUTCFullYear(),
+      brBase.getUTCMonth(),
+      brBase.getUTCDate()
+    );
+    if (todayBrDayStartMs < baseDayStartMs) return null;
+
+    if (rec.endDate?.toMillis) {
+      const brEnd = new Date(rec.endDate.toMillis() - 3 * 60 * 60 * 1000);
+      const endDayStartMs = Date.UTC(
+        brEnd.getUTCFullYear(),
+        brEnd.getUTCMonth(),
+        brEnd.getUTCDate()
+      );
+      if (todayBrDayStartMs > endDayStartMs) return null;
+    }
+
+    let matches = false;
+    if (freq === 'daily') {
+      matches = true;
+    } else if (freq === 'weekdays') {
+      matches = brDow >= 1 && brDow <= 5;
+    } else if (freq === 'weekly') {
+      const days: number[] =
+        Array.isArray(rec.daysOfWeek) && rec.daysOfWeek.length > 0
+          ? rec.daysOfWeek
+          : [brBase.getUTCDay()];
+      matches = days.includes(brDow);
+    } else if (freq === 'monthly') {
+      const desiredDay =
+        typeof rec.dayOfMonth === 'number' && rec.dayOfMonth >= 1 && rec.dayOfMonth <= 31
+          ? rec.dayOfMonth
+          : brBase.getUTCDate();
+      const lastDayOfMonth = new Date(Date.UTC(brYear, brMonth + 1, 0)).getUTCDate();
+      matches = brDay === Math.min(desiredDay, lastDayOfMonth);
+    }
+
+    if (!matches) return null;
+
+    const projectedDueMs = Date.UTC(
+      brYear,
+      brMonth,
+      brDay,
+      brBase.getUTCHours() + 3,
+      brBase.getUTCMinutes(),
+      0,
+      0
+    );
+    return { projectedDueMs };
   };
 
   const evaluateTaskTriggers = async (params: {
@@ -319,6 +398,7 @@ async function processScheduledPushesForProject(projectId: string) {
     storeCode?: string;
     ownerUid?: string;
     scopeLabel: string;
+    cycleKey?: string;
   }) => {
     const triggers: Array<{ key: string; timeMs: number; prefix: string }> = [];
 
@@ -358,7 +438,7 @@ async function processScheduledPushesForProject(projectId: string) {
       const targetSubs: WebPushType.PushSubscription[] = [];
       for (const u of candidateUsers) {
         if (params.scope !== 'individual') {
-          const done = await isUserDoneForTask(u.uid, params.taskId);
+          const done = await isUserDoneForTask(u.uid, params.taskId, params.cycleKey);
           if (done) continue;
         }
         targetSubs.push(...u.subs);
@@ -407,6 +487,8 @@ async function processScheduledPushesForProject(projectId: string) {
     for (const tDoc of snap.docs) {
       const d = tDoc.data();
       if (d.isPerennial === true) continue;
+      // Tarefas recorrentes são avaliadas no bloco dedicado abaixo (evita duplicidade no dia de criação)
+      if (d.recurrence?.freq && d.recurrence.freq !== 'none') continue;
       // Só dispara notificação agendada se a flag notifyEnabled estiver ligada
       if (d.notifyEnabled !== true) continue;
       const dueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
@@ -435,6 +517,49 @@ async function processScheduledPushesForProject(projectId: string) {
         scopeLabel,
       });
     }
+
+    // 2b. Verifica tarefas RECORRENTES da coleção compartilhada
+    const recSnap = await fs
+      .collection(def.col)
+      .where('recurrence.freq', 'in', ['daily', 'weekdays', 'weekly', 'monthly'])
+      .get();
+
+    for (const tDoc of recSnap.docs) {
+      const d = tDoc.data();
+      if (d.isPerennial === true || d.notifyEnabled !== true) continue;
+      const baseDueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
+      if (!baseDueMs) continue;
+      const projected = projectRecurringForToday(baseDueMs, d.recurrence);
+      if (!projected) continue;
+
+      const rawRemindersMs = Array.isArray(d.reminders)
+        ? d.reminders
+            .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
+            .filter((ms: number) => ms > 0)
+        : [];
+      const projectedRemindersMs = rawRemindersMs.map(
+        (rMs: number) => projected.projectedDueMs + (rMs - baseDueMs)
+      );
+      const scopeLabel =
+        def.scope === 'store'
+          ? `Loja ${d.storeCode || ''}`.trim()
+          : def.scope === 'ci'
+          ? `CI • ${d.groupId || 'GGL'}`
+          : String(d.groupId || 'GGL');
+
+      await evaluateTaskTriggers({
+        scope: def.scope,
+        taskId: tDoc.id,
+        title: String(d.title || 'Tarefa recorrente'),
+        dueMs: projected.projectedDueMs,
+        remindersMs: projectedRemindersMs,
+        forceRead: Boolean(d.forceRead),
+        groupId: String(d.groupId || ''),
+        storeCode: String(d.storeCode || ''),
+        scopeLabel,
+        cycleKey: todayCycleKey,
+      });
+    }
   }
 
   // 3. Verifica tarefas individuais (Eu) dos usuários com Push ativo
@@ -448,6 +573,7 @@ async function processScheduledPushesForProject(projectId: string) {
     for (const tDoc of indSnap.docs) {
       const d = tDoc.data();
       if (d.isPerennial === true || d.status === 'done') continue;
+      if (d.recurrence?.freq && d.recurrence.freq !== 'none') continue;
       if (d.notifyEnabled !== true) continue;
       const dueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
       if (!dueMs) continue;
@@ -466,6 +592,43 @@ async function processScheduledPushesForProject(projectId: string) {
         forceRead: false,
         ownerUid: u.uid,
         scopeLabel: 'Minha Agenda (Eu)',
+      });
+    }
+
+    // 3b. Verifica tarefas RECORRENTES individuais (Eu)
+    const indRecSnap = await fs
+      .collection(`users/${u.uid}/individual_tasks`)
+      .where('recurrence.freq', 'in', ['daily', 'weekdays', 'weekly', 'monthly'])
+      .get();
+
+    for (const tDoc of indRecSnap.docs) {
+      const d = tDoc.data();
+      if (d.isPerennial === true || d.notifyEnabled !== true) continue;
+      if (Array.isArray(d.completedCycles) && d.completedCycles.includes(todayCycleKey)) continue;
+      const baseDueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
+      if (!baseDueMs) continue;
+      const projected = projectRecurringForToday(baseDueMs, d.recurrence);
+      if (!projected) continue;
+
+      const rawRemindersMs = Array.isArray(d.reminders)
+        ? d.reminders
+            .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
+            .filter((ms: number) => ms > 0)
+        : [];
+      const projectedRemindersMs = rawRemindersMs.map(
+        (rMs: number) => projected.projectedDueMs + (rMs - baseDueMs)
+      );
+
+      await evaluateTaskTriggers({
+        scope: 'individual',
+        taskId: tDoc.id,
+        title: String(d.title || 'Lembrete recorrente'),
+        dueMs: projected.projectedDueMs,
+        remindersMs: projectedRemindersMs,
+        forceRead: false,
+        ownerUid: u.uid,
+        scopeLabel: 'Minha Agenda (Eu)',
+        cycleKey: todayCycleKey,
       });
     }
   }

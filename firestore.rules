@@ -90,6 +90,7 @@ rules_version = '2';
 //      - userEmail: string (optional, must match user's lowercase email)
 //      - userName: string (optional, <= 150 chars)
 //      - userChapa: string | null (optional, <= 20 chars)
+//      - completedCycles: list<string> | null (optional, <= 120 cycle keys, each <= 16 chars)
 //
 // 6. Subcollection: /users/{uid}/individual_tasks/{taskId}
 //    Document ID: auto-generated or UUID taskId
@@ -103,6 +104,8 @@ rules_version = '2';
 //      - status: string (required, 'pending' | 'done' | 'rescheduled')
 //      - forceRead: bool (optional)
 //      - isPerennial: bool (optional)
+//      - recurrence: map | null (optional, { freq, daysOfWeek?, dayOfMonth?, endDate? })
+//      - completedCycles: list<string> | null (optional, <= 120 cycle keys, each <= 16 chars)
 //      - notifyEnabled: bool (optional)
 //      - reminders: list (optional, <= 10 items)
 //      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
@@ -123,6 +126,7 @@ rules_version = '2';
 //      - priority: string (required, 'alta' | 'media' | 'baixa')
 //      - forceRead: bool (optional; only Admin/Master may set true)
 //      - isPerennial: bool (optional)
+//      - recurrence: map | null (optional, { freq, daysOfWeek?, dayOfMonth?, endDate? })
 //      - notifyEnabled: bool (optional)
 //      - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
 //      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
@@ -146,6 +150,7 @@ rules_version = '2';
 //      - priority: string (required, 'alta' | 'media' | 'baixa')
 //      - forceRead: bool (optional; only Admin/Master may set true)
 //      - isPerennial: bool (optional)
+//      - recurrence: map | null (optional, { freq, daysOfWeek?, dayOfMonth?, endDate? })
 //      - notifyEnabled: bool (optional)
 //      - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
 //      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
@@ -186,6 +191,7 @@ rules_version = '2';
 //       - priority: string (required, 'alta' | 'media' | 'baixa')
 //       - forceRead: bool (optional; only Admin/Master may set true)
 //       - isPerennial: bool (optional)
+//       - recurrence: map | null (optional, { freq, daysOfWeek?, dayOfMonth?, endDate? })
 //       - notifyEnabled: bool (optional)
 //       - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
 //       - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
@@ -439,6 +445,22 @@ service cloud.firestore {
         && (items.size() == 0 || isValidAttachmentMeta(items[0]));
     }
 
+    function isValidRecurrence(rec) {
+      return rec is map
+        && rec.keys().hasOnly(['freq', 'daysOfWeek', 'dayOfMonth', 'endDate'])
+        && 'freq' in rec
+        && rec.freq in ['none', 'daily', 'weekdays', 'weekly', 'monthly']
+        && (!('daysOfWeek' in rec) || rec.daysOfWeek == null || (rec.daysOfWeek is list && rec.daysOfWeek.size() <= 7))
+        && (!('dayOfMonth' in rec) || rec.dayOfMonth == null || (rec.dayOfMonth is number && rec.dayOfMonth >= 1 && rec.dayOfMonth <= 31))
+        && (!('endDate' in rec) || rec.endDate == null || rec.endDate is timestamp);
+    }
+
+    function isValidCompletedCycles(cycles) {
+      return cycles is list
+        && cycles.size() <= 120
+        && (cycles.size() == 0 || (cycles[0] is string && cycles[0].size() <= 16));
+    }
+
     // ===============================================================
     // Domain Validators (Called on BOTH create and update)
     // ===============================================================
@@ -616,7 +638,7 @@ service cloud.firestore {
           'status', 'customDueDate', 'readAt', 'completedAt',
           'createdAt', 'updatedAt', 'taskId', 'groupTaskId',
           'groupId', 'storeCode', 'scope', 'uid', 'userId',
-          'userEmail', 'userName', 'userChapa'
+          'userEmail', 'userName', 'userChapa', 'completedCycles'
         ])
         && (!('status' in data) || data.status in ['pending', 'done', 'rescheduled'])
         && isOptionalTimestamp(data, 'customDueDate')
@@ -633,7 +655,8 @@ service cloud.firestore {
         && isOptionalString(data, 'userChapa', 20)
         && isOptionalString(data, 'groupId', 100)
         && isOptionalString(data, 'storeCode', 20)
-        && (!('scope' in data) || data.scope == null || data.scope in ['group', 'store', 'ci']);
+        && (!('scope' in data) || data.scope == null || data.scope in ['group', 'store', 'ci'])
+        && (!('completedCycles' in data) || data.completedCycles == null || isValidCompletedCycles(data.completedCycles));
     }
 
     function canWriteTaskOverride(uid, data) {
@@ -650,7 +673,8 @@ service cloud.firestore {
       return hasRequiredFields(data, ['title', 'dueDate', 'priority', 'status'])
         && hasOnlyAllowedFields(data, [
           'title', 'description', 'icon', 'dueDate', 'customDueDate',
-          'priority', 'status', 'forceRead', 'isPerennial', 'notifyEnabled', 'reminders', 'attachments',
+          'priority', 'status', 'forceRead', 'isPerennial', 'recurrence', 'completedCycles',
+          'notifyEnabled', 'reminders', 'attachments',
           'sortOrder', 'completedAt', 'createdAt', 'updatedAt', 'uid', 'createdBy'
         ])
         && uidUnchanged(data, uid)
@@ -664,6 +688,8 @@ service cloud.firestore {
         && data.status in ['pending', 'done', 'rescheduled']
         && (!('forceRead' in data) || data.forceRead is bool)
         && (!('isPerennial' in data) || data.isPerennial is bool)
+        && (!('recurrence' in data) || data.recurrence == null || isValidRecurrence(data.recurrence))
+        && (!('completedCycles' in data) || data.completedCycles == null || isValidCompletedCycles(data.completedCycles))
         && (!('notifyEnabled' in data) || data.notifyEnabled is bool)
         && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
         && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
@@ -677,7 +703,7 @@ service cloud.firestore {
       return hasRequiredFields(data, ['groupId', 'title', 'dueDate', 'priority', 'createdBy'])
         && hasOnlyAllowedFields(data, [
           'groupId', 'title', 'description', 'icon', 'dueDate',
-          'priority', 'forceRead', 'isPerennial', 'notifyEnabled', 'reminders', 'attachments',
+          'priority', 'forceRead', 'isPerennial', 'recurrence', 'notifyEnabled', 'reminders', 'attachments',
           'sortOrder', 'createdBy', 'createdByName', 'authorName', 'userName',
           'createdByEmail', 'userEmail', 'createdAt', 'updatedAt'
         ])
@@ -689,6 +715,7 @@ service cloud.firestore {
         && data.priority in ['alta', 'media', 'baixa']
         && (!('forceRead' in data) || data.forceRead is bool)
         && (!('isPerennial' in data) || data.isPerennial is bool)
+        && (!('recurrence' in data) || data.recurrence == null || isValidRecurrence(data.recurrence))
         && (!('notifyEnabled' in data) || data.notifyEnabled is bool)
         && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
         && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
@@ -738,7 +765,7 @@ service cloud.firestore {
       return hasRequiredFields(data, ['storeCode', 'title', 'dueDate', 'priority', 'createdBy', 'createdAt'])
         && hasOnlyAllowedFields(data, [
           'storeCode', 'storeName', 'groupId', 'title', 'description', 'icon', 'dueDate',
-          'priority', 'forceRead', 'isPerennial', 'notifyEnabled', 'reminders', 'attachments',
+          'priority', 'forceRead', 'isPerennial', 'recurrence', 'notifyEnabled', 'reminders', 'attachments',
           'createdBy', 'createdByName', 'authorName', 'userName',
           'createdByEmail', 'userEmail', 'createdAt', 'updatedAt'
         ])
@@ -752,6 +779,7 @@ service cloud.firestore {
         && data.priority in ['alta', 'media', 'baixa']
         && (!('forceRead' in data) || data.forceRead is bool)
         && (!('isPerennial' in data) || data.isPerennial is bool)
+        && (!('recurrence' in data) || data.recurrence == null || isValidRecurrence(data.recurrence))
         && (!('notifyEnabled' in data) || data.notifyEnabled is bool)
         && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
         && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))

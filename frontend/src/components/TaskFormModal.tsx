@@ -8,11 +8,14 @@ import {
   Eye,
   BellRing,
   AlertCircle,
+  Repeat,
 } from 'lucide-react';
 import {
   AttachmentMeta,
   DisplayTask,
+  RecurrenceFreq,
   TaskPriority,
+  TaskRecurrence,
   TaskTab,
 } from '../types';
 import { TASK_ICON_OPTIONS, DynamicTaskIcon } from '../utils/lucideIconMap';
@@ -30,6 +33,7 @@ export interface TaskFormDraft {
   priority: TaskPriority;
   forceRead: boolean;
   isPerennial?: boolean;
+  recurrence?: TaskRecurrence | null;
   notifyEnabled?: boolean;
   reminderOffsetsMin: number[];
   attachments: AttachmentMeta[];
@@ -52,6 +56,12 @@ function isoToDateTimeLocal(iso: string): string {
   )}:${pad(safe.getMinutes())}`;
 }
 
+function dateToInputDay(d: Date | null | undefined): string {
+  if (!d || Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export function displayTaskToDraft(task: DisplayTask): TaskFormDraft {
   const baseMs = task.baseDueDate.getTime();
   const offsets = (task.reminders || []).map((r) => {
@@ -71,6 +81,7 @@ export function displayTaskToDraft(task: DisplayTask): TaskFormDraft {
     priority: task.priority,
     forceRead: task.forceRead,
     isPerennial: Boolean(task.isPerennial),
+    recurrence: task.recurrence || null,
     notifyEnabled: Boolean(task.notifyEnabled),
     reminderOffsetsMin: uniqueOffsets.length > 0 ? uniqueOffsets : task.notifyEnabled ? [0] : [],
     attachments: task.attachments || [],
@@ -104,6 +115,9 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const [priority, setPriority] = useState<TaskPriority>('media');
   const [forceRead, setForceRead] = useState<boolean>(false);
   const [isPerennial, setIsPerennial] = useState<boolean>(false);
+  const [recurrenceFreq, setRecurrenceFreq] = useState<RecurrenceFreq>('none');
+  const [recurrenceDays, setRecurrenceDays] = useState<number[]>([]);
+  const [recurrenceEndDate, setRecurrenceEndDate] = useState<string>('');
   const [notifyEnabled, setNotifyEnabled] = useState<boolean>(false);
   const [reminderOffsets, setReminderOffsets] = useState<number[]>([]);
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
@@ -136,6 +150,14 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         canDemandForceReadAndInsistentReminders ? Boolean(initialDraft.forceRead) : false
       );
       setIsPerennial(Boolean(initialDraft.isPerennial));
+      const initRec = initialDraft.isPerennial ? null : initialDraft.recurrence || null;
+      const initFreq: RecurrenceFreq =
+        initRec?.freq && initRec.freq !== 'none' ? initRec.freq : 'none';
+      setRecurrenceFreq(initFreq);
+      setRecurrenceDays(
+        initRec?.daysOfWeek && initRec.daysOfWeek.length > 0 ? initRec.daysOfWeek : []
+      );
+      setRecurrenceEndDate(dateToInputDay(initRec?.endDate ?? null));
       const initialNotify = Boolean(initialDraft.notifyEnabled);
       setNotifyEnabled(initialNotify);
       setReminderOffsets(
@@ -173,6 +195,16 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
     setReminderOffsets((prev) =>
       prev.includes(offsetMin) ? prev.filter((o) => o !== offsetMin) : [...prev, offsetMin]
     );
+  };
+
+  const toggleRecurrenceDay = (dayIdx: number) => {
+    setRecurrenceDays((prev) => {
+      if (prev.includes(dayIdx)) {
+        // Mantém pelo menos 1 dia selecionado quando está em modo Semanal
+        return prev.length > 1 ? prev.filter((d) => d !== dayIdx) : prev;
+      }
+      return [...prev, dayIdx].sort((a, b) => a - b);
+    });
   };
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -213,17 +245,36 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
     setErrorMsg(null);
     try {
       const parsedDue = new Date(dueLocal);
+      const safeDue = Number.isNaN(parsedDue.getTime()) ? new Date() : parsedDue;
+      let recurrencePayload: TaskRecurrence | null = null;
+      if (!isPerennial && recurrenceFreq !== 'none') {
+        let parsedEndDate: Date | null = null;
+        if (recurrenceEndDate) {
+          const [ey, em, ed] = recurrenceEndDate.split('-').map(Number);
+          if (ey && em && ed) {
+            parsedEndDate = new Date(ey, em - 1, ed, 23, 59, 59, 999);
+          }
+        }
+        recurrencePayload = {
+          freq: recurrenceFreq,
+          daysOfWeek:
+            recurrenceFreq === 'weekly'
+              ? recurrenceDays.length > 0
+                ? [...recurrenceDays].sort((a, b) => a - b)
+                : [safeDue.getDay()]
+              : undefined,
+          dayOfMonth: recurrenceFreq === 'monthly' ? safeDue.getDate() : undefined,
+          endDate: parsedEndDate,
+        };
+      }
+
       const savePromise = onSave({
         id: initialDraft?.id,
         targetTab,
         title: title.trim(),
         description: description.trim(),
         icon,
-        dueDateIso: isPerennial
-          ? new Date().toISOString()
-          : Number.isNaN(parsedDue.getTime())
-          ? new Date().toISOString()
-          : parsedDue.toISOString(),
+        dueDateIso: isPerennial ? new Date().toISOString() : safeDue.toISOString(),
         priority,
         forceRead:
           (targetTab === 'ci' || targetTab === 'group' || targetTab === 'store') &&
@@ -231,6 +282,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             ? forceRead
             : false,
         isPerennial,
+        recurrence: recurrencePayload,
         notifyEnabled,
         reminderOffsetsMin:
           notifyEnabled && !isPerennial
@@ -432,7 +484,11 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                   id="task-perennial"
                   type="checkbox"
                   checked={isPerennial}
-                  onChange={(e) => setIsPerennial(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIsPerennial(checked);
+                    if (checked) setRecurrenceFreq('none');
+                  }}
                   className="w-3.5 h-3.5 accent-[#003399]"
                 />
                 <span>Perene</span>
@@ -470,6 +526,108 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             </select>
           </div>
         </div>
+
+        {/* Bloco Compacto de Recorrência (mutuamente exclusivo com Perene) */}
+        {!isPerennial && (
+          <div
+            className={`p-2.5 rounded-xl border transition-colors space-y-2 ${
+              recurrenceFreq !== 'none'
+                ? 'bg-indigo-50/70 border-indigo-200'
+                : 'bg-[#F4F6F9] border-slate-200/80'
+            }`}
+          >
+            <div className="grid grid-cols-12 gap-2 items-end">
+              <div className={recurrenceFreq !== 'none' ? 'col-span-7' : 'col-span-12'}>
+                <label
+                  htmlFor="task-recurrence"
+                  className="flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-slate-700 mb-1"
+                >
+                  <Repeat className="w-3.5 h-3.5 text-[#003399]" aria-hidden="true" />
+                  <span>Repetir tarefa</span>
+                </label>
+                <select
+                  id="task-recurrence"
+                  value={recurrenceFreq}
+                  onChange={(e) => {
+                    const nextFreq = e.target.value as RecurrenceFreq;
+                    setRecurrenceFreq(nextFreq);
+                    if (nextFreq !== 'none') {
+                      setIsPerennial(false);
+                    }
+                    if (nextFreq === 'weekly' && recurrenceDays.length === 0) {
+                      const d = new Date(dueLocal);
+                      setRecurrenceDays([Number.isNaN(d.getTime()) ? new Date().getDay() : d.getDay()]);
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white focus:outline-none focus:border-[#0044CC]"
+                >
+                  <option value="none">Não repetir (tarefa única)</option>
+                  <option value="daily">Todos os dias</option>
+                  <option value="weekdays">Segunda a Sexta (dias úteis)</option>
+                  <option value="weekly">Semanalmente (escolher dias)</option>
+                  <option value="monthly">Mensalmente (mesmo dia do mês)</option>
+                </select>
+              </div>
+
+              {recurrenceFreq !== 'none' && (
+                <div className="col-span-5">
+                  <label
+                    htmlFor="task-recurrence-end"
+                    className="block text-[11px] font-bold text-slate-700 mb-1 truncate"
+                  >
+                    Repetir até (opcional)
+                  </label>
+                  <input
+                    id="task-recurrence-end"
+                    type="date"
+                    value={recurrenceEndDate}
+                    onChange={(e) => setRecurrenceEndDate(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded-xl border border-slate-300 text-xs bg-white focus:outline-none focus:border-[#0044CC]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {recurrenceFreq === 'weekly' && (
+              <div className="flex items-center justify-between gap-1 pt-0.5">
+                {[
+                  { idx: 0, label: 'D', full: 'Domingo' },
+                  { idx: 1, label: 'S', full: 'Segunda' },
+                  { idx: 2, label: 'T', full: 'Terça' },
+                  { idx: 3, label: 'Q', full: 'Quarta' },
+                  { idx: 4, label: 'Q', full: 'Quinta' },
+                  { idx: 5, label: 'S', full: 'Sexta' },
+                  { idx: 6, label: 'S', full: 'Sábado' },
+                ].map((day) => {
+                  const active = recurrenceDays.includes(day.idx);
+                  return (
+                    <button
+                      key={day.idx}
+                      type="button"
+                      onClick={() => toggleRecurrenceDay(day.idx)}
+                      title={day.full}
+                      aria-label={day.full}
+                      aria-pressed={active}
+                      className={`w-8 h-8 rounded-full text-xs font-extrabold transition cursor-pointer ${
+                        active
+                          ? 'bg-[#003399] text-white shadow-2xs'
+                          : 'bg-white text-slate-600 border border-slate-300 hover:border-[#003399]'
+                      }`}
+                    >
+                      {day.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {recurrenceFreq !== 'none' && (
+              <p className="text-[11px] text-slate-600 leading-tight">
+                Aparece automaticamente na agenda nos dias programados (sem acumular atrasos de dias anteriores).
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Ícone da Atividade */}
         <div>

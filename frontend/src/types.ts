@@ -2,6 +2,14 @@ export type UserRole = 'master' | 'admin' | 'user';
 export type TaskPriority = 'alta' | 'media' | 'baixa';
 export type TaskStatus = 'pending' | 'done' | 'rescheduled';
 export type TaskTab = 'ci' | 'group' | 'store' | 'individual';
+export type RecurrenceFreq = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
+
+export interface TaskRecurrence {
+  freq: RecurrenceFreq;
+  daysOfWeek?: number[]; // 0=Dom..6=Sáb (para 'weekly')
+  dayOfMonth?: number;   // 1..31 (para 'monthly')
+  endDate?: Date | null; // opcional
+}
 
 export type JobTitle =
   | 'Assessor de Clientes'
@@ -112,6 +120,7 @@ export interface SharedTask {
   isPerennial?: boolean;
   notifyEnabled?: boolean;
   sortOrder?: number | null;
+  recurrence?: TaskRecurrence | null;
   reminders: Date[];
   attachments: AttachmentMeta[];
   createdBy: string;
@@ -137,6 +146,7 @@ export interface TaskOverride {
   customDueDate: Date | null;
   readAt: Date | null;
   completedAt: Date | null;
+  completedCycles?: string[];
   updatedAt?: Date | null;
 }
 
@@ -152,6 +162,8 @@ export interface IndividualTask {
   isPerennial?: boolean;
   notifyEnabled?: boolean;
   sortOrder?: number | null;
+  recurrence?: TaskRecurrence | null;
+  completedCycles?: string[];
   reminders?: Date[];
   attachments: AttachmentMeta[];
   completedAt?: Date | null;
@@ -176,6 +188,8 @@ export interface DisplayTask {
   isPerennial?: boolean;
   notifyEnabled?: boolean;
   sortOrder?: number | null;
+  recurrence?: TaskRecurrence | null;
+  completedCycles?: string[];
   readAt: Date | null;
   completedAt: Date | null;
   reminders: Date[];
@@ -196,6 +210,7 @@ export interface AiParsedTask {
   quandoNotificar?: QuandoNotificar;
   prioridade?: TaskPriority;
   perene?: boolean;
+  recorrencia?: TaskRecurrence | null;
   destino?: "CI's" | 'GGL' | 'LOJA' | 'Eu';
   icone?: string;
   // Campos internos normalizados

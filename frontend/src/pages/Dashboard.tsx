@@ -45,8 +45,16 @@ import {
   StoreTask,
   StoreUnit,
   TaskOverride,
+  TaskRecurrence,
   TaskTab,
 } from '../types';
+import {
+  doesRecurrenceMatchDate,
+  isRecurringTask,
+  parseRecurrenceFromFirestore,
+  projectTimeToDate,
+  toCycleKey,
+} from '../utils/recurrence';
 import { useAuth } from '../contexts/AuthContext';
 import { useAdminMode } from '../contexts/AdminModeContext';
 import { TaskRow } from '../components/TaskRow';
@@ -83,6 +91,9 @@ function isTaskVisibleOnDate(task: DisplayTask, targetDate: Date): boolean {
   if (task.isPerennial) {
     return true;
   }
+  if (isRecurringTask(task.recurrence)) {
+    return doesRecurrenceMatchDate(task.baseDueDate, task.recurrence!, targetDate);
+  }
   if (isSameCalendarDay(task.effectiveDueDate, targetDate)) {
     return true;
   }
@@ -91,6 +102,28 @@ function isTaskVisibleOnDate(task: DisplayTask, targetDate: Date): boolean {
     return startOfCalendarDay(task.effectiveDueDate) < startOfCalendarDay(targetDate);
   }
   return false;
+}
+
+function serializeRecurrenceForFirestore(
+  rec: TaskRecurrence | null | undefined,
+  isPerennial: boolean
+): Record<string, unknown> | null {
+  if (isPerennial || !rec || rec.freq === 'none') {
+    return null;
+  }
+  const out: Record<string, unknown> = {
+    freq: rec.freq,
+  };
+  if (rec.daysOfWeek && rec.daysOfWeek.length > 0) {
+    out.daysOfWeek = rec.daysOfWeek;
+  }
+  if (typeof rec.dayOfMonth === 'number' && rec.dayOfMonth >= 1 && rec.dayOfMonth <= 31) {
+    out.dayOfMonth = rec.dayOfMonth;
+  }
+  if (rec.endDate && !Number.isNaN(rec.endDate.getTime())) {
+    out.endDate = Timestamp.fromDate(rec.endDate);
+  }
+  return out;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -237,6 +270,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: d.priority || 'media',
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
+          recurrence: parseRecurrenceFromFirestore(d.recurrence),
           notifyEnabled: Boolean(d.notifyEnabled),
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
@@ -280,6 +314,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: d.priority || 'media',
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
+          recurrence: parseRecurrenceFromFirestore(d.recurrence),
           notifyEnabled: Boolean(d.notifyEnabled),
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
@@ -325,6 +360,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: d.priority || 'media',
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
+          recurrence: parseRecurrenceFromFirestore(d.recurrence),
           notifyEnabled: Boolean(d.notifyEnabled),
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
@@ -358,6 +394,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
             customDueDate: d.customDueDate?.toDate ? d.customDueDate.toDate() : null,
             readAt: d.readAt?.toDate ? d.readAt.toDate() : null,
             completedAt: d.completedAt?.toDate ? d.completedAt.toDate() : null,
+            completedCycles: Array.isArray(d.completedCycles)
+              ? d.completedCycles.filter((c: unknown): c is string => typeof c === 'string')
+              : [],
           };
         });
         setOverridesMap(map);
@@ -387,6 +426,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: d.priority || 'media',
           status: d.status || 'pending',
           isPerennial: Boolean(d.isPerennial),
+          recurrence: parseRecurrenceFromFirestore(d.recurrence),
+          completedCycles: Array.isArray(d.completedCycles)
+            ? d.completedCycles.filter((c: unknown): c is string => typeof c === 'string')
+            : [],
           notifyEnabled: Boolean(d.notifyEnabled),
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
@@ -402,10 +445,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return () => unsub();
   }, [profile?.uid]);
 
+  const selectedCycleKey = useMemo(() => toCycleKey(selectedDate), [selectedDate]);
+
   const mergedGroupTasks: DisplayTask[] = useMemo(() => {
     return groupTasks.map((gt) => {
       const ov = overridesMap[gt.id];
-      const effectiveDue = !isAdminMode && ov?.customDueDate ? ov.customDueDate : gt.dueDate;
+      const recurring = !gt.isPerennial && isRecurringTask(gt.recurrence);
+      const completedCycles = ov?.completedCycles || [];
+      const effectiveDue = recurring
+        ? projectTimeToDate(gt.dueDate, selectedDate)
+        : !isAdminMode && ov?.customDueDate
+        ? ov.customDueDate
+        : gt.dueDate;
+      const status = recurring
+        ? completedCycles.includes(selectedCycleKey)
+          ? 'done'
+          : 'pending'
+        : ov?.status || 'pending';
       return {
         id: gt.id,
         source: 'group',
@@ -416,9 +472,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
         baseDueDate: gt.dueDate,
         effectiveDueDate: effectiveDue,
         priority: gt.priority,
-        status: ov?.status || 'pending',
+        status,
         forceRead: gt.forceRead,
         isPerennial: Boolean(gt.isPerennial),
+        recurrence: gt.recurrence || null,
+        completedCycles,
         notifyEnabled: Boolean(gt.notifyEnabled),
         sortOrder: gt.sortOrder ?? null,
         readAt: ov?.readAt || null,
@@ -427,15 +485,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
         attachments: gt.attachments,
         createdBy: gt.createdBy,
         createdByName: gt.createdByName,
-        isOverridden: Boolean(ov?.customDueDate),
+        isOverridden: !recurring && Boolean(ov?.customDueDate),
       };
     });
-  }, [groupTasks, overridesMap, isAdminMode]);
+  }, [groupTasks, overridesMap, isAdminMode, selectedDate, selectedCycleKey]);
 
   const mergedStoreTasks: DisplayTask[] = useMemo(() => {
     return storeTasks.map((st) => {
       const ov = overridesMap[st.id];
-      const effectiveDue = !isAdminMode && ov?.customDueDate ? ov.customDueDate : st.dueDate;
+      const recurring = !st.isPerennial && isRecurringTask(st.recurrence);
+      const completedCycles = ov?.completedCycles || [];
+      const effectiveDue = recurring
+        ? projectTimeToDate(st.dueDate, selectedDate)
+        : !isAdminMode && ov?.customDueDate
+        ? ov.customDueDate
+        : st.dueDate;
+      const status = recurring
+        ? completedCycles.includes(selectedCycleKey)
+          ? 'done'
+          : 'pending'
+        : ov?.status || 'pending';
       return {
         id: st.id,
         source: 'store',
@@ -448,9 +517,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
         baseDueDate: st.dueDate,
         effectiveDueDate: effectiveDue,
         priority: st.priority,
-        status: ov?.status || 'pending',
+        status,
         forceRead: st.forceRead,
         isPerennial: Boolean(st.isPerennial),
+        recurrence: st.recurrence || null,
+        completedCycles,
         notifyEnabled: Boolean(st.notifyEnabled),
         readAt: ov?.readAt || null,
         completedAt: ov?.completedAt || null,
@@ -458,38 +529,63 @@ export const Dashboard: React.FC<DashboardProps> = ({
         attachments: st.attachments,
         createdBy: st.createdBy,
         createdByName: st.createdByName,
-        isOverridden: Boolean(ov?.customDueDate),
+        isOverridden: !recurring && Boolean(ov?.customDueDate),
       };
     });
-  }, [storeTasks, overridesMap, isAdminMode]);
+  }, [storeTasks, overridesMap, isAdminMode, selectedDate, selectedCycleKey]);
 
   const mergedIndividualTasks: DisplayTask[] = useMemo(() => {
-    return individualTasks.map((it) => ({
-      id: it.id,
-      source: 'individual',
-      title: it.title,
-      description: it.description,
-      icon: it.icon,
-      baseDueDate: it.dueDate,
-      effectiveDueDate: it.customDueDate || it.dueDate,
-      priority: it.priority,
-      status: it.status,
-      forceRead: false,
-      isPerennial: Boolean(it.isPerennial),
-      notifyEnabled: Boolean(it.notifyEnabled),
-      sortOrder: it.sortOrder ?? null,
-      readAt: null,
-      completedAt: it.completedAt || null,
-      reminders: it.reminders || [],
-      attachments: it.attachments,
-      isOverridden: Boolean(it.customDueDate),
-    }));
-  }, [individualTasks]);
+    return individualTasks.map((it) => {
+      const recurring = !it.isPerennial && isRecurringTask(it.recurrence);
+      const completedCycles = it.completedCycles || [];
+      const effectiveDue = recurring
+        ? projectTimeToDate(it.dueDate, selectedDate)
+        : it.customDueDate || it.dueDate;
+      const status = recurring
+        ? completedCycles.includes(selectedCycleKey)
+          ? 'done'
+          : 'pending'
+        : it.status;
+      return {
+        id: it.id,
+        source: 'individual',
+        title: it.title,
+        description: it.description,
+        icon: it.icon,
+        baseDueDate: it.dueDate,
+        effectiveDueDate: effectiveDue,
+        priority: it.priority,
+        status,
+        forceRead: false,
+        isPerennial: Boolean(it.isPerennial),
+        recurrence: it.recurrence || null,
+        completedCycles,
+        notifyEnabled: Boolean(it.notifyEnabled),
+        sortOrder: it.sortOrder ?? null,
+        readAt: null,
+        completedAt: it.completedAt || null,
+        reminders: it.reminders || [],
+        attachments: it.attachments,
+        isOverridden: !recurring && Boolean(it.customDueDate),
+      };
+    });
+  }, [individualTasks, selectedDate, selectedCycleKey]);
 
   const mergedCiTasks: DisplayTask[] = useMemo(() => {
     return ciTasks.map((ct) => {
       const ov = overridesMap[ct.id];
-      const effectiveDue = !isAdminMode && ov?.customDueDate ? ov.customDueDate : ct.dueDate;
+      const recurring = !ct.isPerennial && isRecurringTask(ct.recurrence);
+      const completedCycles = ov?.completedCycles || [];
+      const effectiveDue = recurring
+        ? projectTimeToDate(ct.dueDate, selectedDate)
+        : !isAdminMode && ov?.customDueDate
+        ? ov.customDueDate
+        : ct.dueDate;
+      const status = recurring
+        ? completedCycles.includes(selectedCycleKey)
+          ? 'done'
+          : 'pending'
+        : ov?.status || 'pending';
       return {
         id: ct.id,
         source: 'ci',
@@ -500,9 +596,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
         baseDueDate: ct.dueDate,
         effectiveDueDate: effectiveDue,
         priority: ct.priority,
-        status: ov?.status || 'pending',
+        status,
         forceRead: ct.forceRead,
         isPerennial: Boolean(ct.isPerennial),
+        recurrence: ct.recurrence || null,
+        completedCycles,
         notifyEnabled: Boolean(ct.notifyEnabled),
         sortOrder: ct.sortOrder ?? null,
         readAt: ov?.readAt || null,
@@ -511,10 +609,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
         attachments: ct.attachments,
         createdBy: ct.createdBy,
         createdByName: ct.createdByName,
-        isOverridden: Boolean(ov?.customDueDate),
+        isOverridden: !recurring && Boolean(ov?.customDueDate),
       };
     });
-  }, [ciTasks, overridesMap, isAdminMode]);
+  }, [ciTasks, overridesMap, isAdminMode, selectedDate, selectedCycleKey]);
 
   // Banner Amarelo Fixo p/ tarefas forceRead pendentes (CI's + GGL + Loja)
   const pendingForceReadTasks = useMemo(
@@ -727,6 +825,44 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const handleToggleDone = async (task: DisplayTask) => {
     if (!profile) return;
     const nextDone = task.status !== 'done';
+    const recurring = !task.isPerennial && isRecurringTask(task.recurrence);
+
+    if (recurring) {
+      const cycleKey = toCycleKey(selectedDate);
+      const currentCycles =
+        task.source === 'individual'
+          ? task.completedCycles || []
+          : overridesMap[task.id]?.completedCycles || [];
+      const nextCycles = nextDone
+        ? Array.from(new Set([...currentCycles, cycleKey])).slice(-120)
+        : currentCycles.filter((c) => c !== cycleKey);
+
+      if (task.source === 'ci' || task.source === 'group' || task.source === 'store') {
+        const ref = doc(db, 'users', profile.uid, 'task_overrides', task.id);
+        const existing = overridesMap[task.id];
+        await setDoc(
+          ref,
+          {
+            ...buildOverrideIdentity(task),
+            status: existing?.status || 'pending',
+            completedCycles: nextCycles,
+            completedAt: nextDone ? serverTimestamp() : null,
+            ...(existing ? {} : { createdAt: serverTimestamp() }),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return;
+      }
+
+      const ref = doc(db, 'users', profile.uid, 'individual_tasks', task.id);
+      await updateDoc(ref, {
+        completedCycles: nextCycles,
+        completedAt: nextDone ? serverTimestamp() : null,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
 
     if (task.source === 'ci' || task.source === 'group' || task.source === 'store') {
       const ref = doc(db, 'users', profile.uid, 'task_overrides', task.id);
@@ -808,6 +944,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
     const reminderTimestamps = (draft.reminderOffsetsMin || []).map((offsetMin) =>
       Timestamp.fromDate(new Date(dueDateObj.getTime() + offsetMin * 60 * 1000))
     );
+    const serializedRecurrence = serializeRecurrenceForFirestore(
+      draft.recurrence,
+      Boolean(draft.isPerennial)
+    );
 
     const authorDisplay = profile.chapa
       ? `${profile.chapa} ${profile.nickname || profile.name}`
@@ -823,6 +963,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          recurrence: serializedRecurrence,
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
@@ -838,6 +979,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          recurrence: serializedRecurrence,
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
@@ -875,6 +1017,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          recurrence: serializedRecurrence,
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
@@ -890,6 +1033,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          recurrence: serializedRecurrence,
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
@@ -925,6 +1069,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          recurrence: serializedRecurrence,
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
@@ -942,6 +1087,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           priority: draft.priority,
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
+          recurrence: serializedRecurrence,
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
@@ -976,6 +1122,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         dueDate: dueTs,
         priority: draft.priority,
         isPerennial: Boolean(draft.isPerennial),
+        recurrence: serializedRecurrence,
         notifyEnabled: Boolean(draft.notifyEnabled),
         reminders: reminderTimestamps,
         attachments: draft.attachments,
@@ -992,6 +1139,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         priority: draft.priority,
         status: 'pending',
         isPerennial: Boolean(draft.isPerennial),
+        recurrence: serializedRecurrence,
         notifyEnabled: Boolean(draft.notifyEnabled),
         reminders: reminderTimestamps,
         attachments: draft.attachments,
@@ -1080,6 +1228,34 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
     }
 
+    // 4. Recorrência extraída por IA (opcional)
+    let parsedRecurrence: TaskRecurrence | null = null;
+    if (
+      parsed.recorrencia &&
+      parsed.recorrencia.freq &&
+      parsed.recorrencia.freq !== 'none'
+    ) {
+      parsedRecurrence = {
+        freq: parsed.recorrencia.freq,
+        daysOfWeek: Array.isArray(parsed.recorrencia.daysOfWeek)
+          ? parsed.recorrencia.daysOfWeek.filter(
+              (d) => typeof d === 'number' && d >= 0 && d <= 6
+            )
+          : undefined,
+        dayOfMonth:
+          typeof parsed.recorrencia.dayOfMonth === 'number' &&
+          parsed.recorrencia.dayOfMonth >= 1 &&
+          parsed.recorrencia.dayOfMonth <= 31
+            ? parsed.recorrencia.dayOfMonth
+            : undefined,
+        endDate: null,
+      };
+    }
+
+    const resolvedIsPerennial = parsedRecurrence
+      ? false
+      : Boolean(parsed.perene ?? parsed.isPerennial);
+
     setFormDraft({
       targetTab: tab,
       title: parsed.titulo || parsed.title,
@@ -1088,7 +1264,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
       dueDateIso: resolvedDueIso,
       priority: parsed.prioridade || parsed.priority || 'media',
       forceRead: Boolean(parsed.forceRead),
-      isPerennial: Boolean(parsed.perene ?? parsed.isPerennial),
+      isPerennial: resolvedIsPerennial,
+      recurrence: parsedRecurrence,
       notifyEnabled: wantsNotify,
       reminderOffsetsMin: offsets,
       attachments: [],

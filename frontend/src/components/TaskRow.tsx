@@ -7,12 +7,14 @@ import {
   Eye,
   RotateCcw,
   Pin,
+  Repeat,
   ChevronUp,
   ChevronDown,
   GripVertical,
 } from 'lucide-react';
 import { DisplayTask } from '../types';
 import { DynamicTaskIcon } from '../utils/lucideIconMap';
+import { formatRecurrenceBadge, isRecurringTask } from '../utils/recurrence';
 import { useAdminMode } from '../contexts/AdminModeContext';
 
 interface TaskRowProps {
@@ -50,6 +52,8 @@ export const TaskRow: React.FC<TaskRowProps> = ({
 
   const now = new Date();
   const isPerennial = Boolean(task.isPerennial);
+  const isRecurring = !isPerennial && isRecurringTask(task.recurrence);
+  const recurrenceLabel = isRecurring ? formatRecurrenceBadge(task.recurrence) : '';
   const isDone = !isPerennial && task.status === 'done';
   const isOverdue = !isDone && !isPerennial && task.effectiveDueDate.getTime() < now.getTime();
   const isRescheduled = !isPerennial && task.status === 'rescheduled';
@@ -195,6 +199,16 @@ export const TaskRow: React.FC<TaskRowProps> = ({
             className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-blue-100 text-[#003399] text-[10px] font-extrabold uppercase tracking-tight"
           >
             Fixa
+          </span>
+        )}
+
+        {isRecurring && (
+          <span
+            title={`Tarefa recorrente (${recurrenceLabel})`}
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-sm bg-indigo-100 text-[#003399] text-[10px] font-extrabold tracking-tight"
+          >
+            <Repeat className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">{recurrenceLabel}</span>
           </span>
         )}
 

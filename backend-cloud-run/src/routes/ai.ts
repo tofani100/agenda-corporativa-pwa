@@ -376,12 +376,46 @@ function fallbackParseTask(
     prioridade = 'baixa';
   }
 
+  // Detecção de recorrência no fallback local
+  let recorrencia: {
+    freq: 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
+    daysOfWeek?: number[];
+    dayOfMonth?: number;
+  } | null = null;
+
+  if (n.includes('segunda a sexta') || n.includes('dias uteis') || n.includes('dia util')) {
+    recorrencia = { freq: 'weekdays' };
+  } else if (n.includes('todo dia') || n.includes('todos os dias') || n.includes('diariamente') || n.includes('diaria')) {
+    recorrencia = { freq: 'daily' };
+  } else if (n.includes('todo mes') || n.includes('mensalmente') || n.includes('mensal')) {
+    const domMatch = n.match(/todo dia\s+(\d{1,2})\b/);
+    recorrencia = {
+      freq: 'monthly',
+      dayOfMonth: domMatch ? Math.min(31, Math.max(1, parseInt(domMatch[1], 10))) : day,
+    };
+  } else {
+    const dowMap: Array<{ re: RegExp; idx: number }> = [
+      { re: /\bdomingos?\b/, idx: 0 },
+      { re: /\bsegundas?(?:-feiras?)?\b/, idx: 1 },
+      { re: /\btercas?(?:-feiras?)?\b/, idx: 2 },
+      { re: /\bquartas?(?:-feiras?)?\b/, idx: 3 },
+      { re: /\bquintas?(?:-feiras?)?\b/, idx: 4 },
+      { re: /\bsextas?(?:-feiras?)?\b/, idx: 5 },
+      { re: /\bsabados?\b/, idx: 6 },
+    ];
+    if (/\b(toda|todas|todo|todos|semanal|semanalmente)\b/.test(n)) {
+      const matchedDays = dowMap.filter((d) => d.re.test(n)).map((d) => d.idx);
+      if (matchedDays.length > 0) {
+        recorrencia = { freq: 'weekly', daysOfWeek: matchedDays };
+      } else if (n.includes('toda semana') || n.includes('semanal')) {
+        recorrencia = { freq: 'weekly', daysOfWeek: [new Date(Date.UTC(year, month - 1, day)).getUTCDay()] };
+      }
+    }
+  }
+
   const perene =
-    n.includes('perene') ||
-    n.includes('tarefa fixa') ||
-    n.includes('todo dia') ||
-    n.includes('diaria') ||
-    n.includes('recorrente');
+    !recorrencia &&
+    (n.includes('perene') || n.includes('tarefa fixa') || n.includes('sem prazo'));
 
   let targetTab = mapDestinoToTab(undefined, currentTab);
   if (n.includes('comunicado interno') || /\bci\b/.test(n)) targetTab = 'ci';
@@ -433,6 +467,7 @@ function fallbackParseTask(
     quandoNotificar,
     prioridade,
     perene,
+    recorrencia,
     destino: mapTabToDestinoLabel(targetTab),
     icone,
     // Campos legados/internos do frontend
@@ -524,20 +559,21 @@ aiRouter.post('/parse-task', requireFirebaseAuth, async (req: AuthenticatedReque
 
   const prompt = `Você é o Assistente Executivo Inteligente da Agenda Corporativa Pernambucanas (Português do Brasil).
 Extraia da entrada abaixo um JSON puro (sem markdown) com exatamente estas chaves:
-{"titulo":string,"descricao":string,"prazo":"YYYY-MM-DDTHH:mm"|null,"gerarPush":boolean,"quandoNotificar":"no_horario"|"1h_antes"|"atraso_30m","prioridade":"baixa"|"media"|"alta","perene":boolean,"destino":"CI's"|"GGL"|"LOJA"|"Eu","icone":string,"forceRead":boolean}
+{"titulo":string,"descricao":string,"prazo":"YYYY-MM-DDTHH:mm"|null,"gerarPush":boolean,"quandoNotificar":"no_horario"|"1h_antes"|"atraso_30m","prioridade":"baixa"|"media"|"alta","perene":boolean,"recorrencia":{"freq":"none"|"daily"|"weekdays"|"weekly"|"monthly","daysOfWeek"?:number[],"dayOfMonth"?:number}|null,"destino":"CI's"|"GGL"|"LOJA"|"Eu","icone":string,"forceRead":boolean}
 
 Referência atual do dispositivo: ${referenceLocal} (fuso ${ref.offsetStr})
 Aba atual do usuário: "${defaultDestino}"
 Entrada: "${text.trim()}"
 
 Regras:
-- titulo: curto e profissional (3 a 7 palavras, máx 50 chars). NUNCA copie comandos ("me lembre", "agende"), datas ("hoje", "amanhã") ou horários. Ex: "Levar carro na oficina" ou "Médico Dr. João".
+- titulo: curto e profissional (3 a 7 palavras, máx 50 chars). NUNCA copie comandos ("me lembre", "agende"), datas ("hoje", "amanhã", "toda segunda") ou horários. Ex: "Levar carro na oficina" ou "Reunião de metas".
 - descricao: contexto útil limpo em PT-BR (detalhes, nomes, horário e observação de lembrete pedido).
 - prazo: data e horário REAL do evento em "YYYY-MM-DDTHH:mm" (NUNCA o horário do lembrete!). Ex: "lembrar às 10h que tenho médico às 11h" -> prazo "...T11:00". Sem data/hora -> null.
 - gerarPush: true se pedir "me lembre", "me avise", "notificar", "alerta", "antecedência", "avisar o grupo" ou horário de lembrete; senão false.
 - quandoNotificar: "1h_antes" se pedir "1h antes", "uma hora antes", "uma hora de antecedência" ou lembrar 1h+ antes do evento; "atraso_30m" se pedir aviso de atraso; senão "no_horario".
 - prioridade: "alta" (urgente/alta), "baixa" ou "media" (padrão).
-- perene: true só se citar fixa/perene/diária; senão false.
+- recorrencia: se o usuário pedir repetição ("todos os dias"/"diariamente" -> {"freq":"daily"}; "segunda a sexta"/"dias úteis" -> {"freq":"weekdays"}; "toda segunda"/"segunda e quarta" -> {"freq":"weekly","daysOfWeek":[1,3]} com 0=Dom..6=Sáb; "todo dia 5"/"mensalmente" -> {"freq":"monthly","dayOfMonth":5}); caso contrário null.
+- perene: true só se citar fixa/perene/sem prazo (NUNCA true se houver recorrencia); senão false.
 - destino: "Eu" para assunto pessoal (carro, médico, particular); "CI's" p/ CI; "GGL" p/ grupo/GGL; "LOJA" p/ loja; senão "${defaultDestino}".
 - icone: um de [${LUCIDE_ICONS.join(', ')}].
 - forceRead: true só se pedir "li e estou ciente" / confirmação de leitura; senão false.`;
@@ -581,7 +617,34 @@ Regras:
         parsed.prioridade === 'alta' || parsed.prioridade === 'baixa'
           ? parsed.prioridade
           : 'media';
-      const perene = Boolean(parsed.perene);
+      const validFreqs = ['daily', 'weekdays', 'weekly', 'monthly'];
+      let recorrencia: {
+        freq: 'daily' | 'weekdays' | 'weekly' | 'monthly';
+        daysOfWeek?: number[];
+        dayOfMonth?: number;
+      } | null = null;
+      if (
+        parsed.recorrencia &&
+        typeof parsed.recorrencia === 'object' &&
+        validFreqs.includes(parsed.recorrencia.freq)
+      ) {
+        recorrencia = {
+          freq: parsed.recorrencia.freq,
+          ...(Array.isArray(parsed.recorrencia.daysOfWeek)
+            ? {
+                daysOfWeek: parsed.recorrencia.daysOfWeek.filter(
+                  (d: unknown): d is number => typeof d === 'number' && d >= 0 && d <= 6
+                ),
+              }
+            : {}),
+          ...(typeof parsed.recorrencia.dayOfMonth === 'number' &&
+          parsed.recorrencia.dayOfMonth >= 1 &&
+          parsed.recorrencia.dayOfMonth <= 31
+            ? { dayOfMonth: parsed.recorrencia.dayOfMonth }
+            : {}),
+        };
+      }
+      const perene = recorrencia ? false : Boolean(parsed.perene);
       const targetTab = mapDestinoToTab(parsed.destino, currentTab);
       const icone = LUCIDE_ICONS.includes(parsed.icone)
         ? parsed.icone
@@ -607,6 +670,7 @@ Regras:
           quandoNotificar,
           prioridade,
           perene,
+          recorrencia,
           destino: mapTabToDestinoLabel(targetTab),
           icone,
           // Campos compatíveis com o frontend

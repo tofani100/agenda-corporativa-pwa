@@ -23,9 +23,11 @@ import {
   Check,
   MessageCircle,
   Loader2,
+  Repeat,
 } from 'lucide-react';
 import { AttachmentMeta, DisplayTask } from '../types';
 import { DynamicTaskIcon } from '../utils/lucideIconMap';
+import { formatRecurrenceBadge, isRecurringTask } from '../utils/recurrence';
 import { useAdminMode } from '../contexts/AdminModeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { dispatchWebPushToScope } from '../services/webPush';
@@ -390,7 +392,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
             {/* Faixa Compacta em 1 Linha: Prazo + Status */}
             <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#F4F6F9] border border-slate-200/70 text-xs">
-              <div className="flex items-center gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                 <span className="text-slate-500 font-medium">Prazo:</span>
                 {isPerennial ? (
                   <span className="font-extrabold text-[#003399] truncate">
@@ -404,6 +406,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                         timeStyle: 'short',
                       }).format(task.effectiveDueDate)}
                     </span>
+                    {isRecurringTask(task.recurrence) && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-indigo-100 text-[#003399] text-[10px] font-extrabold whitespace-nowrap">
+                        <Repeat className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>{formatRecurrenceBadge(task.recurrence)}</span>
+                      </span>
+                    )}
                     {task.isOverridden && (
                       <span className="text-[10px] font-bold text-[#EA580C] truncate">
                         (Só p/ você)
