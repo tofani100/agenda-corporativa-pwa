@@ -106,6 +106,13 @@ export interface AttachmentMeta {
   size: number;
 }
 
+export interface TaskAssignee {
+  email: string;
+  nickname: string;
+  name?: string;
+  chapa?: string;
+}
+
 export interface SharedTask {
   id: string;
   groupId?: string;
@@ -121,6 +128,7 @@ export interface SharedTask {
   notifyEnabled?: boolean;
   sortOrder?: number | null;
   recurrence?: TaskRecurrence | null;
+  assignees?: TaskAssignee[];
   reminders: Date[];
   attachments: AttachmentMeta[];
   createdBy: string;
@@ -190,6 +198,7 @@ export interface DisplayTask {
   sortOrder?: number | null;
   recurrence?: TaskRecurrence | null;
   completedCycles?: string[];
+  assignees?: TaskAssignee[];
   readAt: Date | null;
   completedAt: Date | null;
   reminders: Date[];

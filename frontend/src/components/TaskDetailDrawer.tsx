@@ -343,7 +343,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                 <DynamicTaskIcon name={task.icon} className="w-4 h-4 text-[#FFCC00]" />
               </div>
               <h1 id={titleId} className="text-sm sm:text-base font-extrabold leading-tight text-[#003399]">
-                {task.title}
+                <span>{task.title}</span>
+                {task.assignees && task.assignees.length > 0 && (
+                  <span className="ml-1.5 text-[#DC2626] font-black">
+                    {task.assignees.map((a) => `@${a.nickname}`).join(' ')}
+                  </span>
+                )}
               </h1>
             </div>
           </div>
@@ -387,6 +392,24 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Responsável(is) atribuído(s) na Loja */}
+            {task.assignees && task.assignees.length > 0 && (
+              <div className="flex items-center flex-wrap gap-1.5 px-3 py-2 rounded-xl bg-red-50/70 border border-red-200/80 text-xs">
+                <span className="text-slate-600 font-semibold">Responsável:</span>
+                {task.assignees.map((a) => (
+                  <span
+                    key={a.email}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-red-200 text-[#DC2626] font-extrabold text-[11px]"
+                  >
+                    @{a.nickname}
+                    {a.name && a.name.toLowerCase() !== a.nickname.toLowerCase() && (
+                      <span className="text-slate-500 font-medium">({a.name})</span>
+                    )}
+                  </span>
+                ))}
               </div>
             )}
 

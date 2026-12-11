@@ -255,6 +255,7 @@ notificationsRouter.post(
 
 interface CachedUserSubs {
   uid: string;
+  email: string;
   groupId: string;
   storeCode: string;
   subs: WebPushType.PushSubscription[];
@@ -285,6 +286,7 @@ async function processScheduledPushesForProject(projectId: string) {
     if (subs.length > 0) {
       usersWithPush.push({
         uid: uDoc.id,
+        email: String(d.email || '').toLowerCase().trim(),
         groupId: String(d.groupId || ''),
         storeCode: String(d.storeCode || ''),
         subs,
@@ -399,6 +401,7 @@ async function processScheduledPushesForProject(projectId: string) {
     ownerUid?: string;
     scopeLabel: string;
     cycleKey?: string;
+    assigneeEmails?: string[];
   }) => {
     const triggers: Array<{ key: string; timeMs: number; prefix: string }> = [];
 
@@ -429,9 +432,17 @@ async function processScheduledPushesForProject(projectId: string) {
       if (existingLog.exists) continue;
 
       // Seleciona destinatários que pertencem ao escopo e ainda não concluíram
+      const assigneeSet =
+        params.assigneeEmails && params.assigneeEmails.length > 0
+          ? new Set(params.assigneeEmails.map((e) => e.toLowerCase().trim()))
+          : null;
       const candidateUsers = usersWithPush.filter((u) => {
         if (params.scope === 'individual') return u.uid === params.ownerUid;
-        if (params.scope === 'store') return Boolean(params.storeCode && u.storeCode === params.storeCode);
+        if (params.scope === 'store') {
+          if (!params.storeCode || u.storeCode !== params.storeCode) return false;
+          if (assigneeSet) return Boolean(u.email && assigneeSet.has(u.email));
+          return true;
+        }
         return Boolean(params.groupId && u.groupId === params.groupId);
       });
 
@@ -505,16 +516,31 @@ async function processScheduledPushesForProject(projectId: string) {
           ? `CI • ${d.groupId || 'GGL'}`
           : String(d.groupId || 'GGL');
 
+      const rawAssignees: Array<{ email?: string; nickname?: string }> = Array.isArray(d.assignees)
+        ? d.assignees
+        : [];
+      const assigneeEmails = rawAssignees
+        .map((a) => String(a?.email || '').toLowerCase().trim())
+        .filter(Boolean);
+      const assigneeMentions = rawAssignees
+        .map((a) => (a?.nickname ? `@${String(a.nickname).trim()}` : ''))
+        .filter(Boolean)
+        .join(' ');
+      const formattedTitle = assigneeMentions
+        ? `${String(d.title || 'Tarefa agendada')} ${assigneeMentions}`
+        : String(d.title || 'Tarefa agendada');
+
       await evaluateTaskTriggers({
         scope: def.scope,
         taskId: tDoc.id,
-        title: String(d.title || 'Tarefa agendada'),
+        title: formattedTitle,
         dueMs,
         remindersMs,
         forceRead: Boolean(d.forceRead),
         groupId: String(d.groupId || ''),
         storeCode: String(d.storeCode || ''),
         scopeLabel,
+        assigneeEmails: def.scope === 'store' && assigneeEmails.length > 0 ? assigneeEmails : undefined,
       });
     }
 
@@ -547,10 +573,24 @@ async function processScheduledPushesForProject(projectId: string) {
           ? `CI • ${d.groupId || 'GGL'}`
           : String(d.groupId || 'GGL');
 
+      const rawRecAssignees: Array<{ email?: string; nickname?: string }> = Array.isArray(d.assignees)
+        ? d.assignees
+        : [];
+      const recAssigneeEmails = rawRecAssignees
+        .map((a) => String(a?.email || '').toLowerCase().trim())
+        .filter(Boolean);
+      const recAssigneeMentions = rawRecAssignees
+        .map((a) => (a?.nickname ? `@${String(a.nickname).trim()}` : ''))
+        .filter(Boolean)
+        .join(' ');
+      const formattedRecTitle = recAssigneeMentions
+        ? `${String(d.title || 'Tarefa recorrente')} ${recAssigneeMentions}`
+        : String(d.title || 'Tarefa recorrente');
+
       await evaluateTaskTriggers({
         scope: def.scope,
         taskId: tDoc.id,
-        title: String(d.title || 'Tarefa recorrente'),
+        title: formattedRecTitle,
         dueMs: projected.projectedDueMs,
         remindersMs: projectedRemindersMs,
         forceRead: Boolean(d.forceRead),
@@ -558,6 +598,7 @@ async function processScheduledPushesForProject(projectId: string) {
         storeCode: String(d.storeCode || ''),
         scopeLabel,
         cycleKey: todayCycleKey,
+        assigneeEmails: def.scope === 'store' && recAssigneeEmails.length > 0 ? recAssigneeEmails : undefined,
       });
     }
   }

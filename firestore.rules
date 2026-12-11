@@ -154,6 +154,7 @@ rules_version = '2';
 //      - notifyEnabled: bool (optional)
 //      - reminders: list (optional, <= 10 items; only Admin/Master may set non-empty)
 //      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
+//      - assignees: list<map> | null (optional, <= 5 items: { email, nickname, name?, chapa? })
 //      - createdBy: string (required, must match request.auth.uid on create, immutable)
 //      - createdByName / authorName / userName: string (optional, <= 150 chars)
 //      - createdByEmail / userEmail: string (optional, <= 254 chars)
@@ -349,6 +350,18 @@ service cloud.firestore {
         && authDoc.data.get('storeCode', '') == storeCode;
     }
 
+    function isStorePosterInStore(storeCode) {
+      let authDoc = getAuthUserDoc();
+      return isSignedIn()
+        && storeCode is string
+        && storeCode != ''
+        && authDoc != null
+        && authDoc.data.get('active', false) == true
+        && (authDoc.data.get('role', '') == 'admin' || authDoc.data.get('canPostToStore', false) == true)
+        && authDoc.data.get('storeCode', '') != ''
+        && authDoc.data.get('storeCode', '') == storeCode;
+    }
+
     // ===============================================================
     // Generic Validation Helper Functions
     // ===============================================================
@@ -459,6 +472,21 @@ service cloud.firestore {
       return cycles is list
         && cycles.size() <= 120
         && (cycles.size() == 0 || (cycles[0] is string && cycles[0].size() <= 16));
+    }
+
+    function isValidAssignee(item) {
+      return item is map
+        && item.keys().hasOnly(['email', 'nickname', 'name', 'chapa'])
+        && 'email' in item && item.email is string && item.email.size() >= 3 && item.email.size() <= 254
+        && 'nickname' in item && item.nickname is string && item.nickname.size() >= 1 && item.nickname.size() <= 60
+        && (!('name' in item) || item.name == null || (item.name is string && item.name.size() <= 150))
+        && (!('chapa' in item) || item.chapa == null || (item.chapa is string && item.chapa.size() <= 20));
+    }
+
+    function isValidAssignees(items) {
+      return items is list
+        && items.size() <= 5
+        && (items.size() == 0 || isValidAssignee(items[0]));
     }
 
     // ===============================================================
@@ -765,7 +793,7 @@ service cloud.firestore {
       return hasRequiredFields(data, ['storeCode', 'title', 'dueDate', 'priority', 'createdBy', 'createdAt'])
         && hasOnlyAllowedFields(data, [
           'storeCode', 'storeName', 'groupId', 'title', 'description', 'icon', 'dueDate',
-          'priority', 'forceRead', 'isPerennial', 'recurrence', 'notifyEnabled', 'reminders', 'attachments',
+          'priority', 'forceRead', 'isPerennial', 'recurrence', 'notifyEnabled', 'reminders', 'attachments', 'assignees',
           'createdBy', 'createdByName', 'authorName', 'userName',
           'createdByEmail', 'userEmail', 'createdAt', 'updatedAt'
         ])
@@ -783,6 +811,7 @@ service cloud.firestore {
         && (!('notifyEnabled' in data) || data.notifyEnabled is bool)
         && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
         && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
+        && (!('assignees' in data) || data.assignees == null || isValidAssignees(data.assignees))
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && isOptionalString(data, 'createdByName', 150)
         && isOptionalString(data, 'authorName', 150)
@@ -892,7 +921,8 @@ service cloud.firestore {
       allow read: if (isSignedIn() && authEmail() == email)
         || isMaster()
         || isRegionalDirectorInGroup(resource.data.get('groupId', ''))
-        || isStoreManagerInStore(resource.data.get('storeCode', ''));
+        || isStoreManagerInStore(resource.data.get('storeCode', ''))
+        || isStorePosterInStore(resource.data.get('storeCode', ''));
       allow create: if email == email.lower()
         && isValidEmail(email)
         && isValidAuthorizedUser(request.resource.data, email)

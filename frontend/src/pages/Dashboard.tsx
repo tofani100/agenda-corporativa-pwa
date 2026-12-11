@@ -45,6 +45,7 @@ import {
   IndividualTask,
   StoreTask,
   StoreUnit,
+  TaskAssignee,
   TaskOverride,
   TaskRecurrence,
   TaskTab,
@@ -264,6 +265,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [activeSmartFilter, setActiveSmartFilter] = useState<AiSmartFilter | null>(null);
   const [aiDirectOpenState, setAiDirectOpen] = useState<boolean>(false);
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
+  const [storeOnlyMine, setStoreOnlyMine] = useState<boolean>(false);
 
   // 0. Escuta Comunicados Internos (CI's) da GGL (mesma estrutura de GGL)
   useEffect(() => {
@@ -292,6 +294,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
           recurrence: parseRecurrenceFromFirestore(d.recurrence),
+          assignees: Array.isArray(d.assignees)
+            ? d.assignees
+                .filter((a: any) => a && typeof a.email === 'string' && typeof a.nickname === 'string')
+                .map((a: any): TaskAssignee => ({
+                  email: a.email.toLowerCase().trim(),
+                  nickname: a.nickname.trim(),
+                  ...(typeof a.name === 'string' && a.name ? { name: a.name.trim() } : {}),
+                  ...(typeof a.chapa === 'string' && a.chapa ? { chapa: a.chapa.trim() } : {}),
+                }))
+            : [],
           notifyEnabled: Boolean(d.notifyEnabled),
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
@@ -336,6 +348,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
           recurrence: parseRecurrenceFromFirestore(d.recurrence),
+          assignees: Array.isArray(d.assignees)
+            ? d.assignees
+                .filter((a: any) => a && typeof a.email === 'string' && typeof a.nickname === 'string')
+                .map((a: any): TaskAssignee => ({
+                  email: a.email.toLowerCase().trim(),
+                  nickname: a.nickname.trim(),
+                  ...(typeof a.name === 'string' && a.name ? { name: a.name.trim() } : {}),
+                  ...(typeof a.chapa === 'string' && a.chapa ? { chapa: a.chapa.trim() } : {}),
+                }))
+            : [],
           notifyEnabled: Boolean(d.notifyEnabled),
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
@@ -382,6 +404,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
           forceRead: Boolean(d.forceRead),
           isPerennial: Boolean(d.isPerennial),
           recurrence: parseRecurrenceFromFirestore(d.recurrence),
+          assignees: Array.isArray(d.assignees)
+            ? d.assignees
+                .filter((a: any) => a && typeof a.email === 'string' && typeof a.nickname === 'string')
+                .map((a: any): TaskAssignee => ({
+                  email: a.email.toLowerCase().trim(),
+                  nickname: a.nickname.trim(),
+                  ...(typeof a.name === 'string' && a.name ? { name: a.name.trim() } : {}),
+                  ...(typeof a.chapa === 'string' && a.chapa ? { chapa: a.chapa.trim() } : {}),
+                }))
+            : [],
           notifyEnabled: Boolean(d.notifyEnabled),
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
@@ -543,6 +575,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         isPerennial: Boolean(st.isPerennial),
         recurrence: st.recurrence || null,
         completedCycles,
+        assignees: st.assignees || [],
         notifyEnabled: Boolean(st.notifyEnabled),
         readAt: ov?.readAt || null,
         completedAt: ov?.completedAt || null,
@@ -700,6 +733,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
         return true;
       }
 
+      if (
+        !activeSmartFilter &&
+        activeTab === 'store' &&
+        storeOnlyMine &&
+        profile?.email
+      ) {
+        const myEmail = profile.email.toLowerCase().trim();
+        const assignedToMe = (t.assignees || []).some(
+          (a) => a.email.toLowerCase().trim() === myEmail
+        );
+        if (!assignedToMe) return false;
+      }
+
       return isTaskVisibleOnDate(t, selectedDate);
     });
 
@@ -729,7 +775,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
     activeTab,
     selectedDate,
     activeSmartFilter,
+    storeOnlyMine,
+    profile?.email,
   ]);
+
+  const myStoreAssignedCount = useMemo(() => {
+    if (!profile?.email) return 0;
+    const myEmail = profile.email.toLowerCase().trim();
+    return mergedStoreTasks.filter(
+      (t) =>
+        isTaskVisibleOnDate(t, selectedDate) &&
+        (t.assignees || []).some((a) => a.email.toLowerCase().trim() === myEmail)
+    ).length;
+  }, [mergedStoreTasks, selectedDate, profile?.email]);
 
   const ciDayPendingCount = useMemo(
     () =>
@@ -1081,6 +1139,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
 
     if (draft.targetTab === 'store') {
+      const sanitizedAssignees = (draft.assignees || []).slice(0, 3).map((a) => ({
+        email: a.email.toLowerCase().trim(),
+        nickname: a.nickname.trim(),
+        ...(a.name ? { name: a.name.trim() } : {}),
+        ...(a.chapa ? { chapa: a.chapa.trim() } : {}),
+      }));
       if (draft.id) {
         await updateDoc(doc(db, 'store_tasks', draft.id), {
           title: draft.title,
@@ -1091,6 +1155,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
           recurrence: serializedRecurrence,
+          assignees: sanitizedAssignees,
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
@@ -1112,6 +1177,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           forceRead: draft.forceRead,
           isPerennial: Boolean(draft.isPerennial),
           recurrence: serializedRecurrence,
+          assignees: sanitizedAssignees,
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
@@ -1640,7 +1706,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </span>
           )}
           {!(activeTab === 'store' && isVisitViewActive && !activeSmartFilter) && (
-            <span className="shrink-0">{visibleTasks.length} item(ns)</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {activeTab === 'store' && !activeSmartFilter && myStoreAssignedCount > 0 && (
+                <div className="inline-flex items-center rounded-lg bg-white border border-slate-200 p-0.5 text-[10px] font-extrabold">
+                  <button
+                    type="button"
+                    onClick={() => setStoreOnlyMine(false)}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition ${
+                      !storeOnlyMine ? 'bg-[#003399] text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Todas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStoreOnlyMine(true)}
+                    className={`px-2 py-0.5 rounded-md cursor-pointer transition ${
+                      storeOnlyMine ? 'bg-[#DC2626] text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Para mim ({myStoreAssignedCount})
+                  </button>
+                </div>
+              )}
+              <span>{visibleTasks.length} item(ns)</span>
+            </div>
           )}
         </div>
 

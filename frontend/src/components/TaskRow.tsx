@@ -168,14 +168,23 @@ export const TaskRow: React.FC<TaskRowProps> = ({
         )}
       </div>
 
-      {/* 3. [Título com quebra proporcional em até 2 linhas dentro da altura fixa do card] */}
+      {/* 3. [Título com quebra proporcional em até 2 linhas + @apelido em vermelho se houver] */}
       <div className="flex-1 min-w-0">
         <p
           className={`text-[13px] sm:text-sm font-semibold leading-[1.2] line-clamp-2 break-words ${
             isDone ? 'line-through text-slate-400' : 'text-slate-900'
           }`}
         >
-          {task.title}
+          <span>{task.title}</span>
+          {task.assignees && task.assignees.length > 0 && (
+            <span
+              className={`ml-1.5 font-extrabold ${
+                isDone ? 'text-red-400' : 'text-[#DC2626]'
+              }`}
+            >
+              {task.assignees.map((a) => `@${a.nickname}`).join(' ')}
+            </span>
+          )}
         </p>
       </div>
 

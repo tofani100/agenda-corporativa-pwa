@@ -9,17 +9,20 @@ import {
   BellRing,
   AlertCircle,
   Repeat,
+  UserCheck,
 } from 'lucide-react';
 import {
   AttachmentMeta,
   DisplayTask,
   RecurrenceFreq,
+  TaskAssignee,
   TaskPriority,
   TaskRecurrence,
   TaskTab,
 } from '../types';
 import { TASK_ICON_OPTIONS, DynamicTaskIcon } from '../utils/lucideIconMap';
 import { processAndUploadAttachment } from '../services/imageCompressor';
+import { fetchStoreMembers } from '../services/storeMembersService';
 import { useAdminMode } from '../contexts/AdminModeContext';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -34,6 +37,7 @@ export interface TaskFormDraft {
   forceRead: boolean;
   isPerennial?: boolean;
   recurrence?: TaskRecurrence | null;
+  assignees?: TaskAssignee[];
   notifyEnabled?: boolean;
   reminderOffsetsMin: number[];
   attachments: AttachmentMeta[];
@@ -82,6 +86,7 @@ export function displayTaskToDraft(task: DisplayTask): TaskFormDraft {
     forceRead: task.forceRead,
     isPerennial: Boolean(task.isPerennial),
     recurrence: task.recurrence || null,
+    assignees: task.assignees || [],
     notifyEnabled: Boolean(task.notifyEnabled),
     reminderOffsetsMin: uniqueOffsets.length > 0 ? uniqueOffsets : task.notifyEnabled ? [0] : [],
     attachments: task.attachments || [],
@@ -118,6 +123,9 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const [recurrenceFreq, setRecurrenceFreq] = useState<RecurrenceFreq>('none');
   const [recurrenceDays, setRecurrenceDays] = useState<number[]>([]);
   const [recurrenceEndDate, setRecurrenceEndDate] = useState<string>('');
+  const [assignees, setAssignees] = useState<TaskAssignee[]>([]);
+  const [storeMembers, setStoreMembers] = useState<TaskAssignee[]>([]);
+  const [loadingMembers, setLoadingMembers] = useState<boolean>(false);
   const [notifyEnabled, setNotifyEnabled] = useState<boolean>(false);
   const [reminderOffsets, setReminderOffsets] = useState<number[]>([]);
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
@@ -158,6 +166,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         initRec?.daysOfWeek && initRec.daysOfWeek.length > 0 ? initRec.daysOfWeek : []
       );
       setRecurrenceEndDate(dateToInputDay(initRec?.endDate ?? null));
+      setAssignees(Array.isArray(initialDraft.assignees) ? initialDraft.assignees : []);
       const initialNotify = Boolean(initialDraft.notifyEnabled);
       setNotifyEnabled(initialNotify);
       setReminderOffsets(
@@ -190,6 +199,36 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
     dialog.addEventListener('close', handleClose);
     return () => dialog.removeEventListener('close', handleClose);
   }, [onClose]);
+
+  useEffect(() => {
+    if (!open || targetTab !== 'store' || !activeStoreCode) return;
+    let cancelled = false;
+    setLoadingMembers(true);
+    fetchStoreMembers(activeStoreCode)
+      .then((list) => {
+        if (!cancelled) setStoreMembers(list);
+      })
+      .catch(() => {
+        if (!cancelled) setStoreMembers([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMembers(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, targetTab, activeStoreCode]);
+
+  const toggleAssignee = (member: TaskAssignee) => {
+    setAssignees((prev) => {
+      const exists = prev.some((a) => a.email === member.email);
+      if (exists) {
+        return prev.filter((a) => a.email !== member.email);
+      }
+      if (prev.length >= 3) return prev;
+      return [...prev, member];
+    });
+  };
 
   const toggleReminderOffset = (offsetMin: number) => {
     setReminderOffsets((prev) =>
@@ -283,6 +322,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             : false,
         isPerennial,
         recurrence: recurrencePayload,
+        assignees: targetTab === 'store' ? assignees : [],
         notifyEnabled,
         reminderOffsetsMin:
           notifyEnabled && !isPerennial
@@ -468,6 +508,73 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
           />
         </div>
+
+        {/* Seleção Opcional de Responsável(is) na Loja (@apelido em vermelho) — somente aba LOJA */}
+        {targetTab === 'store' && activeStoreCode && (
+          <div
+            className={`p-2.5 rounded-xl border transition-colors space-y-1.5 ${
+              assignees.length > 0
+                ? 'bg-red-50/50 border-red-200'
+                : 'bg-[#F4F6F9] border-slate-200/80'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-slate-700">
+                <UserCheck className="w-3.5 h-3.5 text-[#DC2626]" aria-hidden="true" />
+                <span>Responsável na loja (opcional)</span>
+              </span>
+              <span className="text-[10px] font-bold text-slate-500">
+                {assignees.length > 0 ? `${assignees.length}/3 selecionado(s)` : 'Até 3 colaboradores'}
+              </span>
+            </div>
+
+            {loadingMembers ? (
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-500 py-1">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#003399]" aria-hidden="true" />
+                <span>Carregando equipe da loja {activeStoreCode}...</span>
+              </div>
+            ) : storeMembers.length === 0 ? (
+              <p className="text-[11px] text-slate-500">
+                Nenhum colaborador encontrado na loja {activeStoreCode}.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {storeMembers.map((member) => {
+                  const selected = assignees.some((a) => a.email === member.email);
+                  const limitReached = !selected && assignees.length >= 3;
+                  return (
+                    <button
+                      key={member.email}
+                      type="button"
+                      disabled={limitReached}
+                      onClick={() => toggleAssignee(member)}
+                      title={member.name || member.nickname}
+                      aria-pressed={selected}
+                      className={`px-2.5 py-1 rounded-full text-xs font-extrabold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        selected
+                          ? 'bg-[#DC2626] text-white border-[#DC2626] shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:border-red-300 hover:text-[#DC2626]'
+                      }`}
+                    >
+                      @{member.nickname}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {assignees.length > 0 && (
+              <p className="text-[11px] text-slate-600 leading-tight">
+                Exibição:{' '}
+                <strong className="text-slate-800">{title.trim() || 'Título da tarefa'}</strong>{' '}
+                <span className="text-[#DC2626] font-extrabold">
+                  {assignees.map((a) => `@${a.nickname}`).join(' ')}
+                </span>
+                {' · '}Push será enviado apenas para o(s) mencionado(s).
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Prazo (Atraso após) + Flag Perene e Prioridade */}
         <div className="grid grid-cols-12 gap-2">
