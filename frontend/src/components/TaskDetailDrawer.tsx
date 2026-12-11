@@ -24,6 +24,7 @@ import {
   MessageCircle,
   Loader2,
   Repeat,
+  Lock,
 } from 'lucide-react';
 import { AttachmentMeta, DisplayTask } from '../types';
 import { DynamicTaskIcon } from '../utils/lucideIconMap';
@@ -39,6 +40,7 @@ import {
 
 interface TaskDetailDrawerProps {
   task: DisplayTask | null;
+  canComplete?: boolean;
   onClose: () => void;
   onConfirmRead: (task: DisplayTask) => Promise<void>;
   onToggleDone: (task: DisplayTask) => Promise<void>;
@@ -64,6 +66,7 @@ function toDateTimeLocalString(d: Date): string {
 
 export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   task,
+  canComplete = true,
   onClose,
   onConfirmRead,
   onToggleDone,
@@ -972,21 +975,31 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
                   <button
                     type="button"
-                    disabled={needsForceRead && !isDone}
+                    disabled={!canComplete || (needsForceRead && !isDone)}
                     title={
-                      needsForceRead && !isDone
+                      !canComplete
+                        ? 'Apenas o(s) colaborador(es) mencionado(s), quem criou ou o Gerente pode concluir'
+                        : needsForceRead && !isDone
                         ? 'Toque em "Li e estou ciente" antes de concluir'
                         : undefined
                     }
-                    onClick={() => onToggleDone(task)}
-                    className={`w-full min-w-0 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1.5 sm:h-9 px-1 sm:px-2.5 rounded-lg text-[10px] sm:text-xs font-extrabold transition cursor-pointer disabled:opacity-50 ${
-                      isDone
+                    onClick={() => canComplete && onToggleDone(task)}
+                    className={`w-full min-w-0 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 py-1.5 sm:h-9 px-1 sm:px-2.5 rounded-lg text-[10px] sm:text-xs font-extrabold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      !canComplete
+                        ? 'bg-slate-200 text-slate-500'
+                        : isDone
                         ? 'bg-slate-200 text-slate-800 hover:bg-slate-300'
                         : 'bg-[#16A34A] text-white hover:brightness-105 shadow-2xs'
                     }`}
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{isDone ? 'Reabrir' : 'Concluir'}</span>
+                    {!canComplete ? (
+                      <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="truncate">
+                      {!canComplete ? 'Restrito' : isDone ? 'Reabrir' : 'Concluir'}
+                    </span>
                   </button>
                 </>
               )}

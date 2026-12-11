@@ -8,6 +8,7 @@ import {
   RotateCcw,
   Pin,
   Repeat,
+  Lock,
   ChevronUp,
   ChevronDown,
   GripVertical,
@@ -19,6 +20,7 @@ import { useAdminMode } from '../contexts/AdminModeContext';
 
 interface TaskRowProps {
   task: DisplayTask;
+  canComplete?: boolean;
   onToggleDone: (task: DisplayTask) => void;
   onSelectTask: (task: DisplayTask) => void;
   canReorder?: boolean;
@@ -35,6 +37,7 @@ interface TaskRowProps {
 
 export const TaskRow: React.FC<TaskRowProps> = ({
   task,
+  canComplete = true,
   onToggleDone,
   onSelectTask,
   canReorder = false,
@@ -112,13 +115,22 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
         </span>
       )}
-      {/* 1. [Checkbox compacto ou Pin fixo para tarefas Perenes] */}
+      {/* 1. [Checkbox compacto, Cadeado p/ delegada a outro ou Pin fixo para tarefas Perenes] */}
       {isPerennial ? (
         <span
           title="Informação perene (fixa por tempo indeterminado)"
           className="w-4 h-4 flex items-center justify-center shrink-0 text-[#003399]"
         >
           <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+        </span>
+      ) : !canComplete ? (
+        <span
+          onClick={(e) => e.stopPropagation()}
+          title="Apenas o(s) colaborador(es) mencionado(s), quem criou ou o Gerente pode concluir"
+          aria-label="Conclusão restrita ao responsável, criador ou Gerente"
+          className="w-4 h-4 rounded-sm border border-slate-200 bg-slate-100 text-slate-400 flex items-center justify-center shrink-0 cursor-not-allowed"
+        >
+          <Lock className="w-2.5 h-2.5" aria-hidden="true" />
         </span>
       ) : (
         <button

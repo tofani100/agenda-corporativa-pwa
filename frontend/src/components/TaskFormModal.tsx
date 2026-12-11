@@ -106,11 +106,14 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const { profile } = useAuth();
   const {
     isAdminMode,
+    canUseAdminMode,
+    isStoreManager,
     canCreateCiTask,
     canCreateGroupTask,
     canCreateStoreTask,
     canDemandForceReadAndInsistentReminders,
   } = useAdminMode();
+  const canAssignStoreMembers = Boolean(canUseAdminMode || isStoreManager);
 
   const [targetTab, setTargetTab] = useState<TaskTab>('individual');
   const [title, setTitle] = useState<string>('');
@@ -201,7 +204,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   }, [onClose]);
 
   useEffect(() => {
-    if (!open || targetTab !== 'store' || !activeStoreCode) return;
+    if (!open || targetTab !== 'store' || !activeStoreCode || !canAssignStoreMembers) return;
     let cancelled = false;
     setLoadingMembers(true);
     fetchStoreMembers(activeStoreCode)
@@ -322,7 +325,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
             : false,
         isPerennial,
         recurrence: recurrencePayload,
-        assignees: targetTab === 'store' ? assignees : [],
+        assignees: targetTab === 'store' && canAssignStoreMembers ? assignees : [],
         notifyEnabled,
         reminderOffsetsMin:
           notifyEnabled && !isPerennial
@@ -509,8 +512,8 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           />
         </div>
 
-        {/* Seleção Opcional de Responsável(is) na Loja (@apelido em vermelho) — somente aba LOJA */}
-        {targetTab === 'store' && activeStoreCode && (
+        {/* Seleção Opcional de Responsável(is) na Loja (@apelido em vermelho) — somente aba LOJA (todos os admins e gerente) */}
+        {targetTab === 'store' && activeStoreCode && canAssignStoreMembers && (
           <div
             className={`p-2.5 rounded-xl border transition-colors space-y-1.5 ${
               assignees.length > 0

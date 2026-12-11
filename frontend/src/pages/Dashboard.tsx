@@ -901,8 +901,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
     );
   };
 
+  const canCompleteTask = (task: DisplayTask): boolean => {
+    if (!task.assignees || task.assignees.length === 0) return true;
+    if (!profile) return false;
+    if (isMaster || profile.jobTitle === 'Gerente') return true;
+    if (task.createdBy && task.createdBy === profile.uid) return true;
+    const myEmail = (profile.email || '').toLowerCase().trim();
+    return task.assignees.some((a) => a.email.toLowerCase().trim() === myEmail);
+  };
+
   const handleToggleDone = async (task: DisplayTask) => {
-    if (!profile) return;
+    if (!profile || !canCompleteTask(task)) return;
     const nextDone = task.status !== 'done';
     const recurring = !task.isPerennial && isRecurringTask(task.recurrence);
 
@@ -1803,6 +1812,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <TaskRow
                 key={`${task.source}-${task.id}`}
                 task={task}
+                canComplete={canCompleteTask(task)}
                 onToggleDone={handleToggleDone}
                 onSelectTask={(t) => setSelectedTaskId({ id: t.id, source: t.source })}
                 canReorder={canReorderCurrentTab}
@@ -1882,6 +1892,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Gaveta de Detalhamento */}
       <TaskDetailDrawer
         task={activeSelectedTask}
+        canComplete={activeSelectedTask ? canCompleteTask(activeSelectedTask) : true}
         onClose={() => setSelectedTaskId(null)}
         onConfirmRead={handleConfirmRead}
         onToggleDone={handleToggleDone}
