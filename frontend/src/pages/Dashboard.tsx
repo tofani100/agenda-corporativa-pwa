@@ -26,6 +26,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Bell,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { db } from '../services/firebase';
 import {
@@ -156,6 +157,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [selectedStoreCode, setSelectedStoreCode] = useState<string>(() =>
     canSwitchStore ? '' : profile?.storeCode || ''
   );
+  // Exclusivo do Gestor Master: alterna em 1 toque na aba entre "LOJA" (própria unidade) e "Visita" (visão Regional)
+  const [masterStoreView, setMasterStoreView] = useState<'store' | 'visit'>('store');
+  const isVisitViewActive = isMaster ? masterStoreView === 'visit' : canSwitchStore;
 
   // Carrega lojas disponíveis para Diretor Regional (da sua GGL) ou Gestor Master (todas)
   useEffect(() => {
@@ -197,15 +201,32 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [availableStores, selectedStoreCode]
   );
 
-  const activeStoreCode = canSwitchStore
+  // Loja selecionada no painel Visita (Regional ou Master em modo Visita)
+  const visitStoreCode = canSwitchStore
     ? activeStoreObj?.code || selectedStoreCode || ''
     : profile?.storeCode || '';
-  const activeStoreName = canSwitchStore
+  const visitStoreName = canSwitchStore
     ? activeStoreObj?.name || ''
     : profile?.storeName || '';
-  const activeStoreGroupId = canSwitchStore
+  const visitStoreGroupId = canSwitchStore
     ? activeStoreObj?.groupId || profile?.groupId || ''
     : profile?.groupId || '';
+
+  // Loja vinculada ao usuário para a aba LOJA (agenda da própria unidade, ex: 730 São José dos Pinhais)
+  const activeStoreCode = isVisitViewActive
+    ? visitStoreCode || profile?.storeCode || ''
+    : profile?.storeCode || visitStoreCode || '';
+  const activeStoreName = isVisitViewActive
+    ? visitStoreName || profile?.storeName || ''
+    : profile?.storeName || visitStoreName || '';
+  const activeStoreGroupId = isVisitViewActive
+    ? visitStoreGroupId || profile?.groupId || ''
+    : profile?.groupId || visitStoreGroupId || '';
+
+  // Escopo fixo da própria loja do colaborador/Master (garante que tarefas LOJA sempre salvem na unidade correta)
+  const ownStoreCode = profile?.storeCode || activeStoreCode || '';
+  const ownStoreName = profile?.storeName || activeStoreName || '';
+  const ownStoreGroupId = profile?.groupId || activeStoreGroupId || '';
 
   const [activeTab, setActiveTab] = useState<TaskTab>(() => {
     if (hasGroupAccess) return 'group';
@@ -332,15 +353,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return () => unsub();
   }, [hasGroupAccess, profile?.groupId]);
 
-  // 2. Escuta tarefas da LOJA (ex: 730 São José dos Pinhais) — isoladas por storeCode (ou loja selecionada pelo Diretor Regional)
+  // 2. Escuta tarefas da LOJA (ex: 730 São José dos Pinhais) — sempre vinculadas à loja do usuário/Master
   useEffect(() => {
-    if (!hasStoreAccess || !activeStoreCode) {
+    if (!hasStoreAccess || !ownStoreCode) {
       setStoreTasks([]);
       return;
     }
     const q = query(
       collection(db, 'store_tasks'),
-      where('storeCode', '==', activeStoreCode),
+      where('storeCode', '==', ownStoreCode),
       orderBy('dueDate', 'asc')
     );
 
@@ -351,7 +372,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         items.push({
           id: docSnap.id,
           storeCode: d.storeCode,
-          storeName: d.storeName || activeStoreName,
+          storeName: d.storeName || ownStoreName,
           groupId: d.groupId || '',
           title: d.title || '',
           description: d.description || '',
@@ -376,7 +397,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     });
 
     return () => unsub();
-  }, [hasStoreAccess, activeStoreCode, activeStoreName]);
+  }, [hasStoreAccess, ownStoreCode, ownStoreName]);
 
   // 3. Escuta overrides individuais (/users/{uid}/task_overrides) p/ Grupo e Loja
   useEffect(() => {
@@ -1076,10 +1097,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
       } else {
+        const targetStoreCode = ownStoreCode || activeStoreCode;
+        const targetStoreName = ownStoreName || activeStoreName;
+        const targetStoreGroupId = ownStoreGroupId || activeStoreGroupId || profile.groupId || '';
         const createdRef = await addDoc(collection(db, 'store_tasks'), {
-          storeCode: activeStoreCode,
-          storeName: activeStoreName,
-          groupId: activeStoreGroupId || profile.groupId || '',
+          storeCode: targetStoreCode,
+          storeName: targetStoreName,
+          groupId: targetStoreGroupId,
           title: draft.title,
           description: draft.description,
           icon: draft.icon,
@@ -1097,13 +1121,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        if (isMaster) {
+          setMasterStoreView('store');
+        }
         setActiveTab('store');
-        if (draft.isPerennial && draft.notifyEnabled && activeStoreCode) {
+        if (draft.isPerennial && draft.notifyEnabled && targetStoreCode) {
           dispatchWebPushToScope({
             scope: 'store',
-            groupId: activeStoreGroupId || profile.groupId || '',
-            storeCode: activeStoreCode,
-            title: `🏪 Loja ${activeStoreCode} • Aviso Fixo`,
+            groupId: targetStoreGroupId,
+            storeCode: targetStoreCode,
+            title: `🏪 Loja ${targetStoreCode} • Aviso Fixo`,
             body: draft.title,
             taskId: createdRef.id,
             forceRead: draft.forceRead,
@@ -1501,11 +1528,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <button
               type="button"
               onClick={() => {
-                setActiveTab('store');
+                if (activeTab === 'store' && isMaster) {
+                  setMasterStoreView((prev) => (prev === 'store' ? 'visit' : 'store'));
+                } else {
+                  setActiveTab('store');
+                }
                 if (activeSmartFilter && activeSmartFilter.targetTab !== 'store') {
                   setActiveSmartFilter(null);
                 }
               }}
+              title={
+                isMaster
+                  ? activeTab === 'store'
+                    ? isVisitViewActive
+                      ? 'Toque novamente para voltar à aba LOJA'
+                      : 'Toque novamente para alternar para a aba Visita'
+                    : 'Abrir aba LOJA / Visita'
+                  : undefined
+              }
               className={`flex items-center justify-center gap-1 py-1.5 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer min-w-0 ${
                 activeTab === 'store'
                   ? isAdminMode
@@ -1515,8 +1555,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
               }`}
             >
               <Store className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="whitespace-nowrap">{canSwitchStore ? 'Visita' : 'LOJA'}</span>
-              {!canSwitchStore && storeDayPendingCount > 0 && (
+              <span className="whitespace-nowrap">{isVisitViewActive ? 'Visita' : 'LOJA'}</span>
+              {isMaster && activeTab === 'store' && (
+                <ArrowLeftRight className="w-3 h-3 shrink-0 opacity-80" aria-hidden="true" />
+              )}
+              {!isVisitViewActive && storeDayPendingCount > 0 && (
                 <span
                   className={`inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[9px] sm:text-[10px] font-black shrink-0 ${
                     activeTab === 'store'
@@ -1560,9 +1603,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </button>
         </div>
 
-        {/* Sub-identificador do escopo ativo + Seletor de Loja para Diretor Regional / Master */}
+        {/* Sub-identificador do escopo ativo + Seletor de Loja para Diretor Regional / Master (modo Visita) */}
         <div className="px-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-500">
-          {activeTab === 'store' && canSwitchStore && availableStores.length > 0 ? (
+          {activeTab === 'store' && isVisitViewActive && availableStores.length > 0 ? (
             <div className="flex items-center gap-1.5 min-w-0 flex-1">
               <Store className="w-3.5 h-3.5 text-[#003399] shrink-0" aria-hidden="true" />
               <label htmlFor="director-store-switcher" className="sr-only">
@@ -1570,7 +1613,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </label>
               <select
                 id="director-store-switcher"
-                value={activeStoreCode}
+                value={visitStoreCode}
                 onChange={(e) => setSelectedStoreCode(e.target.value)}
                 className="w-full max-w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-extrabold text-[#003399] focus:outline-none focus:border-[#0044CC]"
               >
@@ -1590,13 +1633,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 : activeTab === 'group'
                 ? `GGL: ${profile?.groupId || ''}`
                 : activeTab === 'store'
-                ? `Loja: ${activeStoreCode} ${activeStoreName || ''}`.trim()
+                ? `Loja: ${ownStoreCode} ${ownStoreName || ''}`.trim()
                 : `Eu • ${profile?.chapa ? `${profile.chapa} ` : ''}${
                     profile?.nickname || profile?.name || ''
                   }`}
             </span>
           )}
-          {!(activeTab === 'store' && canSwitchStore && !activeSmartFilter) && (
+          {!(activeTab === 'store' && isVisitViewActive && !activeSmartFilter) && (
             <span className="shrink-0">{visibleTasks.length} item(ns)</span>
           )}
         </div>
@@ -1619,14 +1662,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         )}
 
-        {/* Painel Exclusivo de Visita Regional (Diretor Regional e Master na aba LOJA) */}
-        {activeTab === 'store' && canSwitchStore && !activeSmartFilter && profile ? (
-          activeStoreCode ? (
+        {/* Painel Exclusivo de Visita Regional (Diretor Regional sempre; Master quando alternar para Visita) */}
+        {activeTab === 'store' && isVisitViewActive && !activeSmartFilter && profile ? (
+          visitStoreCode ? (
             <RegionalStoreVisitPanel
-              storeCode={activeStoreCode}
-              storeName={activeStoreName}
+              storeCode={visitStoreCode}
+              storeName={visitStoreName}
               groupId={
-                availableStores.find((s) => s.code === activeStoreCode)?.groupId ||
+                availableStores.find((s) => s.code === visitStoreCode)?.groupId ||
                 profile.groupId ||
                 ''
               }
@@ -1696,7 +1739,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       </main>
 
       {/* Botões Flutuantes Compactos (ocultos no Painel de Visita Regional para não sobrepor WhatsApp/E-mail) */}
-      {!(activeTab === 'store' && canSwitchStore && !activeSmartFilter) && (
+      {!(activeTab === 'store' && isVisitViewActive && !activeSmartFilter) && (
       <div
         style={{ bottom: 'max(0.75rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem))' }}
         className="fixed right-3 z-20 flex items-center gap-1.5"
@@ -1783,7 +1826,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <TaskFormModal
         open={formOpen}
         initialDraft={formDraft}
-        activeStoreCode={activeStoreCode}
+        activeStoreCode={ownStoreCode}
         onClose={() => setFormOpen(false)}
         onSave={handleSaveTaskDraft}
       />
