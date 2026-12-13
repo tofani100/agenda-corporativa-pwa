@@ -322,7 +322,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
           attachments: Array.isArray(d.attachments) ? d.attachments : [],
           createdBy: d.createdBy || '',
           createdByName: d.createdByName || '',
-          createdAt: d.createdAt?.toDate ? d.createdAt.toDate() : new Date(),
+          createdAt: d.createdAt?.toDate
+            ? d.createdAt.toDate()
+            : docSnap.metadata.hasPendingWrites
+            ? new Date()
+            : new Date(0),
+          updatedAt: d.updatedAt?.toDate
+            ? d.updatedAt.toDate()
+            : docSnap.metadata.hasPendingWrites
+            ? new Date()
+            : null,
         });
       });
       setCiTasks(items);
@@ -385,7 +394,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
           attachments: Array.isArray(d.attachments) ? d.attachments : [],
           createdBy: d.createdBy || '',
           createdByName: d.createdByName || '',
-          createdAt: d.createdAt?.toDate ? d.createdAt.toDate() : new Date(),
+          createdAt: d.createdAt?.toDate
+            ? d.createdAt.toDate()
+            : docSnap.metadata.hasPendingWrites
+            ? new Date()
+            : new Date(0),
+          updatedAt: d.updatedAt?.toDate
+            ? d.updatedAt.toDate()
+            : docSnap.metadata.hasPendingWrites
+            ? new Date()
+            : null,
         });
       });
       setGroupTasks(items);
@@ -450,7 +468,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
           attachments: Array.isArray(d.attachments) ? d.attachments : [],
           createdBy: d.createdBy || '',
           createdByName: d.createdByName || '',
-          createdAt: d.createdAt?.toDate ? d.createdAt.toDate() : new Date(),
+          createdAt: d.createdAt?.toDate
+            ? d.createdAt.toDate()
+            : docSnap.metadata.hasPendingWrites
+            ? new Date()
+            : new Date(0),
+          updatedAt: d.updatedAt?.toDate
+            ? d.updatedAt.toDate()
+            : docSnap.metadata.hasPendingWrites
+            ? new Date()
+            : null,
         });
       });
       setStoreTasks(items);
@@ -519,7 +546,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
             : [],
           attachments: Array.isArray(d.attachments) ? d.attachments : [],
           completedAt: d.completedAt?.toDate ? d.completedAt.toDate() : null,
-          createdAt: d.createdAt?.toDate ? d.createdAt.toDate() : new Date(),
+          createdAt: d.createdAt?.toDate
+            ? d.createdAt.toDate()
+            : docSnap.metadata.hasPendingWrites
+            ? new Date()
+            : new Date(0),
+          updatedAt: d.updatedAt?.toDate
+            ? d.updatedAt.toDate()
+            : docSnap.metadata.hasPendingWrites
+            ? new Date()
+            : null,
         });
       });
       setIndividualTasks(items);
@@ -567,6 +603,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         attachments: gt.attachments,
         createdBy: gt.createdBy,
         createdByName: gt.createdByName,
+        createdAt: gt.createdAt || null,
+        updatedAt: gt.updatedAt || null,
         isOverridden: !recurring && Boolean(ov?.customDueDate),
       };
     });
@@ -625,6 +663,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         attachments: st.attachments,
         createdBy: st.createdBy,
         createdByName: st.createdByName,
+        createdAt: st.createdAt || null,
+        updatedAt: st.updatedAt || null,
         isOverridden: !recurring && Boolean(ov?.customDueDate),
       };
     });
@@ -662,6 +702,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         completedAt: it.completedAt || null,
         reminders: it.reminders || [],
         attachments: it.attachments,
+        createdAt: it.createdAt || null,
+        updatedAt: it.updatedAt || null,
         isOverridden: !recurring && Boolean(it.customDueDate),
       };
     });
@@ -705,6 +747,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         attachments: ct.attachments,
         createdBy: ct.createdBy,
         createdByName: ct.createdByName,
+        createdAt: ct.createdAt || null,
+        updatedAt: ct.updatedAt || null,
         isOverridden: !recurring && Boolean(ov?.customDueDate),
       };
     });
@@ -806,8 +850,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
         if (aHas && bHas && a.sortOrder !== b.sortOrder) {
           return (a.sortOrder as number) - (b.sortOrder as number);
         }
-        if (aHas && !bHas) return -1;
-        if (!aHas && bHas) return 1;
+        // Tarefas recém-criadas ou recém-editadas (sem sortOrder manual) aparecem sempre no TOPO
+        if (!aHas && bHas) return -1;
+        if (aHas && !bHas) return 1;
+      }
+      const aActivity = Math.max(a.updatedAt?.getTime() || 0, a.createdAt?.getTime() || 0);
+      const bActivity = Math.max(b.updatedAt?.getTime() || 0, b.createdAt?.getTime() || 0);
+      if (aActivity !== bActivity) {
+        return bActivity - aActivity;
       }
       return a.effectiveDueDate.getTime() - b.effectiveDueDate.getTime();
     });
@@ -1127,6 +1177,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
+          sortOrder: null,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -1181,6 +1232,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
+          sortOrder: null,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -1303,6 +1355,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         notifyEnabled: Boolean(draft.notifyEnabled),
         reminders: reminderTimestamps,
         attachments: draft.attachments,
+        sortOrder: null,
         updatedAt: serverTimestamp(),
       });
     } else {

@@ -211,6 +211,8 @@ export interface DisplayTask {
   attachments: AttachmentMeta[];
   createdBy?: string;
   createdByName?: string;
+  createdAt?: Date | null;
+  updatedAt?: Date | null;
   isOverridden?: boolean;
 }
 
