@@ -1,12 +1,32 @@
-import { defineConfig } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+function emitVersionJsonPlugin(): Plugin {
+  return {
+    name: 'emit-version-json',
+    writeBundle(options) {
+      const outDir = options.dir || 'dist';
+      const versionSrc = fs.readFileSync(path.resolve(__dirname, 'src/version.ts'), 'utf8');
+      const match = versionSrc.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+      const version = match ? match[1] : 'unknown';
+      fs.writeFileSync(
+        path.join(outDir, 'version.json'),
+        JSON.stringify({ version, builtAt: new Date().toISOString() }),
+        'utf8'
+      );
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    emitVersionJsonPlugin(),
     VitePWA({
       registerType: 'autoUpdate',
       manifest: false, // Utilizamos public/manifest.webmanifest customizado conforme PRD
@@ -23,6 +43,7 @@ export default defineConfig({
         clientsClaim: true,
         cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
+        globIgnores: ['**/version.json'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallback: '/index.html',
         runtimeCaching: [
