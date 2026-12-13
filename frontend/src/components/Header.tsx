@@ -237,7 +237,7 @@ export const Header: React.FC<HeaderProps> = ({
                           {storeBadge}
                         </span>
                       )}
-                      {profile?.hasGroupAccess && profile?.groupId && (
+                      {profile?.hasGroupAccess && profile?.groupId && profile?.jobTitle !== 'Líder' && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-[#003399] text-[10px] font-bold">
                           <Building2 className="w-3 h-3" aria-hidden="true" />
                           {profile.groupId}
@@ -277,37 +277,24 @@ export const Header: React.FC<HeaderProps> = ({
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setPushFeedback(null);
-                        if (notificationsEnabled && onTestNotifications) {
-                          setPushFeedback('Enviando teste...');
-                          const res = await onTestNotifications();
-                          setPushFeedback(res.message);
-                        } else {
+                    {!notificationsEnabled && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setPushFeedback(null);
                           const res = await onEnableNotifications();
                           if (res.ok) {
                             setPushFeedback('Alertas Push ativados neste dispositivo!');
                           } else if (res.message) {
                             setPushFeedback(res.message);
                           }
-                        }
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                    >
-                      {notificationsEnabled ? (
-                        <>
-                          <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" aria-hidden="true" />
-                          <span>Alertas Push Ativos (Testar)</span>
-                        </>
-                      ) : (
-                        <>
-                          <Bell className="w-4 h-4 text-[#EA580C] shrink-0" aria-hidden="true" />
-                          <span>Ativar Alertas em 2º Plano</span>
-                        </>
-                      )}
-                    </button>
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                      >
+                        <Bell className="w-4 h-4 text-[#EA580C] shrink-0" aria-hidden="true" />
+                        <span>Ativar Alertas em 2º Plano</span>
+                      </button>
+                    )}
                     {pushFeedback && (
                       <p className="px-3.5 pb-1.5 text-[11px] font-semibold text-[#003399] leading-snug">
                         {pushFeedback}

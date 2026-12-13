@@ -47,14 +47,19 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const canManageApprovals = isMaster || isRegionalDirector || isStoreManager;
   const canSwitchStore = isMaster || isRegionalDirector;
 
+  const isLeader = profile?.jobTitle === 'Líder';
   const hasDefaultGglView =
     profile?.jobTitle === 'Diretor Regional' ||
     profile?.jobTitle === 'Gerente' ||
     profile?.jobTitle === 'Supervisor';
+  // Cargo Líder nunca acessa a aba GGL, independente do perfil (user/admin)
   const hasGroupAccess = Boolean(
-    profile?.groupId && (profile?.hasGroupAccess || hasDefaultGglView || isMaster || profile?.role === 'admin')
+    !isLeader &&
+      profile?.groupId &&
+      (profile?.hasGroupAccess || hasDefaultGglView || isMaster || profile?.role === 'admin')
   );
-  const hasCiAccess = hasGroupAccess;
+  // Aba CI's é comum a todos os colaboradores ativos vinculados a um grupo (inclusive Líder não-admin)
+  const hasCiAccess = Boolean(profile?.groupId);
   const hasStoreAccess = Boolean(profile?.storeCode) || canSwitchStore;
 
   useEffect(() => {

@@ -281,6 +281,7 @@ service cloud.firestore {
       return isSignedIn()
         && authDoc != null
         && authDoc.data.get('active', false) == true
+        && (authDoc.data.get('role', '') == 'master' || authDoc.data.get('jobTitle', '') != 'Líder')
         && authDoc.data.get('hasGroupAccess', true) == true
         && authDoc.data.get('groupId', '') != ''
         && authDoc.data.get('groupId', '') == groupId;
@@ -302,6 +303,7 @@ service cloud.firestore {
         && authDoc != null
         && authDoc.data.get('active', false) == true
         && (authDoc.data.get('role', '') == 'admin' || authDoc.data.get('role', '') == 'master')
+        && (authDoc.data.get('role', '') == 'master' || authDoc.data.get('jobTitle', '') != 'Líder')
         && authDoc.data.get('hasGroupAccess', true) == true
         && authDoc.data.get('groupId', '') != ''
         && authDoc.data.get('groupId', '') == groupId;
@@ -762,6 +764,7 @@ service cloud.firestore {
       let authDoc = getAuthUserDoc();
       let authRole = authDoc != null ? authDoc.data.get('role', '') : '';
       let authGroup = authDoc != null ? authDoc.data.get('groupId', '') : '';
+      let isLeader = authDoc != null && authDoc.data.get('jobTitle', '') == 'Líder';
       let hasGroupAccess = authDoc != null && authDoc.data.get('hasGroupAccess', true) == true;
       let isMgr = authDoc != null
         && authDoc.data.get('active', false) == true
@@ -773,6 +776,7 @@ service cloud.firestore {
           && authDoc.data.get('canPostToGroup', false) == true
         );
       return isSignedIn()
+        && (authRole == 'master' || !isLeader)
         && canPost
         && hasGroupAccess
         && authGroup != ''
@@ -1031,7 +1035,7 @@ service cloud.firestore {
       allow read: if isAdmin();
     }
 
-    // Tarefas de Grupo Regional / GGL (isoladas por groupId e restritas a quem possui hasGroupAccess)
+    // Tarefas de Grupo Regional / GGL (isoladas por groupId, restritas a quem possui hasGroupAccess e bloqueadas para jobTitle == 'Líder' exceto Master)
     match /group_tasks/{taskId} {
       allow read: if isAuthorizedInGroup(resource.data.groupId);
       allow create: if isValidGroupTask(request.resource.data)
