@@ -889,6 +889,49 @@ service cloud.firestore {
         );
     }
 
+    function isValidStoreTaskCompletionUpdate(data) {
+      return (!('sharedStatus' in data) || data.sharedStatus == null || data.sharedStatus in ['pending', 'done'])
+        && (!('sharedCompletedCycles' in data) || data.sharedCompletedCycles == null || isValidCompletedCycles(data.sharedCompletedCycles))
+        && isOptionalTimestamp(data, 'sharedCompletedAt')
+        && isOptionalString(data, 'sharedCompletedBy', 150)
+        && isOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function canUpdateStoreTask() {
+      let authDoc = getAuthUserDoc();
+      let isActive = isSignedIn() && authDoc != null && authDoc.data.get('active', false) == true;
+      let role = isActive ? authDoc.data.get('role', '') : '';
+      let jobTitle = isActive ? authDoc.data.get('jobTitle', '') : '';
+      let storeCode = isActive ? authDoc.data.get('storeCode', '') : '';
+      let groupId = isActive ? authDoc.data.get('groupId', '') : '';
+      let taskGroupId = resource.data.get('groupId', '');
+      let isManager = isActive && (
+        role == 'master'
+        || (role == 'admin' && storeCode != '' && storeCode == resource.data.storeCode)
+        || ((role == 'admin' || jobTitle == 'Diretor Regional') && taskGroupId is string && taskGroupId != '' && groupId != '' && groupId == taskGroupId)
+      );
+      return (
+        isManager
+        && request.resource.data.storeCode == resource.data.storeCode
+        && isImmutableField('groupId')
+        && isValidStoreTask(request.resource.data)
+        && isImmutableField('createdBy')
+        && isImmutableField('createdAt')
+      ) || (
+        isActive
+        && storeCode != ''
+        && storeCode == resource.data.storeCode
+        && (
+          resource.data.createdBy == request.auth.uid
+          || isEmailInStoreAssignees(resource.data, authEmail())
+        )
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'sharedStatus', 'sharedCompletedCycles', 'sharedCompletedAt', 'sharedCompletedBy', 'updatedAt'
+        ])
+        && isValidStoreTaskCompletionUpdate(request.resource.data)
+      );
+    }
+
     function isValidStoreVisit(data) {
       return hasRequiredFields(data, ['storeCode', 'groupId', 'visitDate', 'createdBy', 'createdAt'])
         && hasOnlyAllowedFields(data, [
@@ -1121,26 +1164,7 @@ service cloud.firestore {
             && (!('userEmail' in request.resource.data) || request.resource.data.userEmail == null || request.resource.data.userEmail.lower() == authEmail())
           )
         );
-      allow update: if (
-          isMaster()
-          || isAdminInStore(resource.data.storeCode)
-          || isRegionalDirectorInGroup(resource.data.get('groupId', ''))
-          || (
-            isAuthorizedInStore(resource.data.storeCode)
-            && (
-              resource.data.createdBy == request.auth.uid
-              || isEmailInStoreAssignees(resource.data, authEmail())
-            )
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'sharedStatus', 'sharedCompletedCycles', 'sharedCompletedAt', 'sharedCompletedBy', 'updatedAt'
-            ])
-          )
-        )
-        && request.resource.data.storeCode == resource.data.storeCode
-        && isImmutableField('groupId')
-        && isValidStoreTask(request.resource.data)
-        && isImmutableField('createdBy')
-        && isImmutableField('createdAt');
+      allow update: if canUpdateStoreTask();
       allow delete: if isMaster()
         || isAdminInStore(resource.data.storeCode)
         || isRegionalDirectorInGroup(resource.data.get('groupId', ''));
