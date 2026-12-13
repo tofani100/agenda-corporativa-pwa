@@ -208,8 +208,17 @@ export async function fetchTaskAuditReport(
   });
 
   // Filtra impactados conforme o escopo da tarefa
+  const creatorEmail = (task.createdByEmail || '').toLowerCase().trim();
+  const assigneeEmailSet =
+    scope === 'store' && task.assignees && task.assignees.length > 0
+      ? new Set(task.assignees.map((a) => a.email.toLowerCase().trim()))
+      : null;
+
   const impactedMembers = rawMembers.filter((m) => {
     if (scope === 'group') return m.hasGroupAccess;
+    if (assigneeEmailSet) {
+      return assigneeEmailSet.has(m.email) || (Boolean(creatorEmail) && m.email === creatorEmail);
+    }
     return true;
   });
 
@@ -224,6 +233,8 @@ export async function fetchTaskAuditReport(
   for (const m of impactedMembers) {
     seenEmails.add(m.email);
     const ov = overridesByEmail.get(m.email);
+    const isCreatorMember = Boolean(creatorEmail && m.email === creatorEmail);
+    const resolvedReadAt = ov?.readAt || (isCreatorMember ? task.createdAt || new Date() : null);
     const resolvedStoreName =
       m.storeName || (m.storeCode ? storeNameByCode.get(m.storeCode) || '' : '');
     people.push({
@@ -234,8 +245,8 @@ export async function fetchTaskAuditReport(
       jobTitle: m.jobTitle || '',
       storeCode: m.storeCode || '',
       storeName: resolvedStoreName,
-      isAware: Boolean(ov?.readAt),
-      readAt: ov?.readAt || null,
+      isAware: Boolean(resolvedReadAt),
+      readAt: resolvedReadAt,
       status: ov?.status || 'pending',
     });
   }

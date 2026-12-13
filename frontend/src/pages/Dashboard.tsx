@@ -328,6 +328,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           attachments: Array.isArray(d.attachments) ? d.attachments : [],
           createdBy: d.createdBy || '',
           createdByName: d.createdByName || '',
+          createdByEmail: typeof d.createdByEmail === 'string' ? d.createdByEmail.toLowerCase().trim() : '',
           createdAt: d.createdAt?.toDate
             ? d.createdAt.toDate()
             : docSnap.metadata.hasPendingWrites
@@ -400,6 +401,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           attachments: Array.isArray(d.attachments) ? d.attachments : [],
           createdBy: d.createdBy || '',
           createdByName: d.createdByName || '',
+          createdByEmail: typeof d.createdByEmail === 'string' ? d.createdByEmail.toLowerCase().trim() : '',
           createdAt: d.createdAt?.toDate
             ? d.createdAt.toDate()
             : docSnap.metadata.hasPendingWrites
@@ -474,6 +476,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           attachments: Array.isArray(d.attachments) ? d.attachments : [],
           createdBy: d.createdBy || '',
           createdByName: d.createdByName || '',
+          createdByEmail: typeof d.createdByEmail === 'string' ? d.createdByEmail.toLowerCase().trim() : '',
           createdAt: d.createdAt?.toDate
             ? d.createdAt.toDate()
             : docSnap.metadata.hasPendingWrites
@@ -576,6 +579,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       const ov = overridesMap[gt.id];
       const recurring = !gt.isPerennial && isRecurringTask(gt.recurrence);
       const completedCycles = ov?.completedCycles || [];
+      const isCreator = Boolean(profile?.uid && gt.createdBy === profile.uid);
       const effectiveDue = recurring
         ? projectTimeToDate(gt.dueDate, selectedDate)
         : !isAdminMode && ov?.customDueDate
@@ -603,24 +607,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
         completedCycles,
         notifyEnabled: Boolean(gt.notifyEnabled),
         sortOrder: gt.sortOrder ?? null,
-        readAt: ov?.readAt || null,
+        readAt: ov?.readAt || (isCreator ? gt.createdAt || new Date() : null),
         completedAt: ov?.completedAt || null,
         reminders: gt.reminders,
         attachments: gt.attachments,
         createdBy: gt.createdBy,
         createdByName: gt.createdByName,
+        createdByEmail: gt.createdByEmail || '',
         createdAt: gt.createdAt || null,
         updatedAt: gt.updatedAt || null,
         isOverridden: !recurring && Boolean(ov?.customDueDate),
       };
     });
-  }, [groupTasks, overridesMap, isAdminMode, selectedDate, selectedCycleKey]);
+  }, [groupTasks, overridesMap, isAdminMode, selectedDate, selectedCycleKey, profile?.uid]);
 
   const mergedStoreTasks: DisplayTask[] = useMemo(() => {
+    const myEmail = (profile?.email || '').toLowerCase().trim();
     return storeTasks.map((st) => {
       const ov = overridesMap[st.id];
       const recurring = !st.isPerennial && isRecurringTask(st.recurrence);
       const hasAssignees = Boolean(st.assignees && st.assignees.length > 0);
+      const isCreator = Boolean(profile?.uid && st.createdBy === profile.uid);
+      const isAssignee =
+        hasAssignees &&
+        Boolean(myEmail && st.assignees!.some((a) => a.email.toLowerCase().trim() === myEmail));
+      const autoAware = isCreator || (hasAssignees && !isAssignee);
       const sharedCycles = st.sharedCompletedCycles || [];
       const completedCycles = hasAssignees ? sharedCycles : ov?.completedCycles || [];
       const effectiveDue = recurring
@@ -663,18 +674,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
         assignees: st.assignees || [],
         sharedCompletedBy: hasAssignees ? st.sharedCompletedBy || null : null,
         notifyEnabled: Boolean(st.notifyEnabled),
-        readAt: ov?.readAt || null,
+        readAt: ov?.readAt || (autoAware ? st.createdAt || new Date() : null),
         completedAt: hasAssignees ? st.sharedCompletedAt || ov?.completedAt || null : ov?.completedAt || null,
         reminders: st.reminders,
         attachments: st.attachments,
         createdBy: st.createdBy,
         createdByName: st.createdByName,
+        createdByEmail: st.createdByEmail || '',
         createdAt: st.createdAt || null,
         updatedAt: st.updatedAt || null,
         isOverridden: !recurring && Boolean(ov?.customDueDate),
       };
     });
-  }, [storeTasks, overridesMap, isAdminMode, selectedDate, selectedCycleKey]);
+  }, [storeTasks, overridesMap, isAdminMode, selectedDate, selectedCycleKey, profile?.uid, profile?.email]);
 
   const mergedIndividualTasks: DisplayTask[] = useMemo(() => {
     return individualTasks.map((it) => {
@@ -720,6 +732,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       const ov = overridesMap[ct.id];
       const recurring = !ct.isPerennial && isRecurringTask(ct.recurrence);
       const completedCycles = ov?.completedCycles || [];
+      const isCreator = Boolean(profile?.uid && ct.createdBy === profile.uid);
       const effectiveDue = recurring
         ? projectTimeToDate(ct.dueDate, selectedDate)
         : !isAdminMode && ov?.customDueDate
@@ -747,18 +760,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
         completedCycles,
         notifyEnabled: Boolean(ct.notifyEnabled),
         sortOrder: ct.sortOrder ?? null,
-        readAt: ov?.readAt || null,
+        readAt: ov?.readAt || (isCreator ? ct.createdAt || new Date() : null),
         completedAt: ov?.completedAt || null,
         reminders: ct.reminders,
         attachments: ct.attachments,
         createdBy: ct.createdBy,
         createdByName: ct.createdByName,
+        createdByEmail: ct.createdByEmail || '',
         createdAt: ct.createdAt || null,
         updatedAt: ct.updatedAt || null,
         isOverridden: !recurring && Boolean(ov?.customDueDate),
       };
     });
-  }, [ciTasks, overridesMap, isAdminMode, selectedDate, selectedCycleKey]);
+  }, [ciTasks, overridesMap, isAdminMode, selectedDate, selectedCycleKey, profile?.uid]);
 
   // Banner Amarelo Fixo p/ tarefas forceRead pendentes (CI's + GGL + Loja) — aguarda overridesLoaded para nunca piscar tarefas já confirmadas
   const pendingForceReadTasks = useMemo(

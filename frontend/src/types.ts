@@ -138,6 +138,7 @@ export interface SharedTask {
   attachments: AttachmentMeta[];
   createdBy: string;
   createdByName?: string;
+  createdByEmail?: string;
   createdAt: Date;
   updatedAt?: Date | null;
 }
@@ -211,6 +212,7 @@ export interface DisplayTask {
   attachments: AttachmentMeta[];
   createdBy?: string;
   createdByName?: string;
+  createdByEmail?: string;
   createdAt?: Date | null;
   updatedAt?: Date | null;
   isOverridden?: boolean;
