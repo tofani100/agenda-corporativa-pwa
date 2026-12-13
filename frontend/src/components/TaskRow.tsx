@@ -258,9 +258,13 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           </span>
         )}
 
-        {needsForceRead && (
+        {task.forceRead && (
           <span
-            title="Confirmação de leitura obrigatória"
+            title={
+              needsForceRead
+                ? 'Confirmação de leitura obrigatória pendente'
+                : 'Tarefa com pedido de confirmação de leitura'
+            }
             className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-sm bg-[#FFCC00] text-[#003399] text-[10px] font-extrabold uppercase"
           >
             <Eye className="w-3 h-3" aria-hidden="true" />
