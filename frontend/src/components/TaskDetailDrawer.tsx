@@ -358,43 +358,24 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
 
           {/* Corpo de Alta Densidade (máximo de informação visível sem rolar, sem estouro horizontal) */}
           <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3.5 py-3 space-y-2.5">
-            {/* Confirmação Obrigatória "Li e estou ciente" */}
-            {task.forceRead && (
-              <div
-                className={`px-3 py-2 rounded-xl border ${
-                  task.readAt
-                    ? 'bg-green-50 border-green-200 text-green-900'
-                    : 'bg-[#FFCC00]/20 border-[#FFCC00] text-slate-900'
-                }`}
-              >
-                {task.readAt ? (
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#16A34A]">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>
-                      Ciência confirmada em{' '}
-                      {new Intl.DateTimeFormat('pt-BR', {
-                        dateStyle: 'short',
-                        timeStyle: 'short',
-                      }).format(task.readAt)}
+            {/* Confirmação Obrigatória "Li e estou ciente" — exibida somente enquanto o usuário específico ainda NÃO confirmou */}
+            {task.forceRead && !task.readAt && (
+              <div className="px-3 py-2 rounded-xl border bg-[#FFCC00]/20 border-[#FFCC00] text-slate-900">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Eye className="w-4 h-4 text-[#003399] shrink-0" aria-hidden="true" />
+                    <span className="text-xs font-bold text-slate-800">
+                      Confirmação formal de leitura exigida:
                     </span>
                   </div>
-                ) : (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Eye className="w-4 h-4 text-[#003399] shrink-0" aria-hidden="true" />
-                      <span className="text-xs font-bold text-slate-800">
-                        Confirmação formal de leitura exigida:
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onConfirmRead(task)}
-                      className="py-1.5 px-3.5 rounded-lg bg-[#FFCC00] hover:brightness-95 text-[#003399] font-extrabold text-xs shadow-2xs transition cursor-pointer shrink-0"
-                    >
-                      Li e estou ciente
-                    </button>
-                  </div>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => onConfirmRead(task)}
+                    className="py-1.5 px-3.5 rounded-lg bg-[#FFCC00] hover:brightness-95 text-[#003399] font-extrabold text-xs shadow-2xs transition cursor-pointer shrink-0"
+                  >
+                    Li e estou ciente
+                  </button>
+                </div>
               </div>
             )}
 
@@ -413,6 +394,12 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                     )}
                   </span>
                 ))}
+                {isDone && task.sharedCompletedBy && (
+                  <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-bold text-[#16A34A]">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Concluída por {task.sharedCompletedBy}</span>
+                  </span>
+                )}
               </div>
             )}
 

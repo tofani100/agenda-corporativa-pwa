@@ -251,6 +251,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [groupTasks, setGroupTasks] = useState<GroupTask[]>([]);
   const [storeTasks, setStoreTasks] = useState<StoreTask[]>([]);
   const [overridesMap, setOverridesMap] = useState<Record<string, TaskOverride>>({});
+  const [overridesLoaded, setOverridesLoaded] = useState<boolean>(false);
   const [individualTasks, setIndividualTasks] = useState<IndividualTask[]>([]);
 
   const [selectedTaskId, setSelectedTaskId] = useState<{
@@ -304,6 +305,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   ...(typeof a.chapa === 'string' && a.chapa ? { chapa: a.chapa.trim() } : {}),
                 }))
             : [],
+          assigneeEmails: Array.isArray(d.assigneeEmails)
+            ? d.assigneeEmails.filter((e: unknown): e is string => typeof e === 'string')
+            : [],
+          sharedStatus: d.sharedStatus === 'done' || d.sharedStatus === 'pending' ? d.sharedStatus : undefined,
+          sharedCompletedCycles: Array.isArray(d.sharedCompletedCycles)
+            ? d.sharedCompletedCycles.filter((c: unknown): c is string => typeof c === 'string')
+            : [],
+          sharedCompletedAt: d.sharedCompletedAt?.toDate ? d.sharedCompletedAt.toDate() : null,
+          sharedCompletedBy: typeof d.sharedCompletedBy === 'string' ? d.sharedCompletedBy : null,
           notifyEnabled: Boolean(d.notifyEnabled),
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
@@ -358,6 +368,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   ...(typeof a.chapa === 'string' && a.chapa ? { chapa: a.chapa.trim() } : {}),
                 }))
             : [],
+          assigneeEmails: Array.isArray(d.assigneeEmails)
+            ? d.assigneeEmails.filter((e: unknown): e is string => typeof e === 'string')
+            : [],
+          sharedStatus: d.sharedStatus === 'done' || d.sharedStatus === 'pending' ? d.sharedStatus : undefined,
+          sharedCompletedCycles: Array.isArray(d.sharedCompletedCycles)
+            ? d.sharedCompletedCycles.filter((c: unknown): c is string => typeof c === 'string')
+            : [],
+          sharedCompletedAt: d.sharedCompletedAt?.toDate ? d.sharedCompletedAt.toDate() : null,
+          sharedCompletedBy: typeof d.sharedCompletedBy === 'string' ? d.sharedCompletedBy : null,
           notifyEnabled: Boolean(d.notifyEnabled),
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
@@ -414,6 +433,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   ...(typeof a.chapa === 'string' && a.chapa ? { chapa: a.chapa.trim() } : {}),
                 }))
             : [],
+          assigneeEmails: Array.isArray(d.assigneeEmails)
+            ? d.assigneeEmails.filter((e: unknown): e is string => typeof e === 'string')
+            : [],
+          sharedStatus: d.sharedStatus === 'done' || d.sharedStatus === 'pending' ? d.sharedStatus : undefined,
+          sharedCompletedCycles: Array.isArray(d.sharedCompletedCycles)
+            ? d.sharedCompletedCycles.filter((c: unknown): c is string => typeof c === 'string')
+            : [],
+          sharedCompletedAt: d.sharedCompletedAt?.toDate ? d.sharedCompletedAt.toDate() : null,
+          sharedCompletedBy: typeof d.sharedCompletedBy === 'string' ? d.sharedCompletedBy : null,
           notifyEnabled: Boolean(d.notifyEnabled),
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
@@ -453,6 +481,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           };
         });
         setOverridesMap(map);
+        setOverridesLoaded(true);
       }
     );
     return () => unsub();
@@ -547,14 +576,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return storeTasks.map((st) => {
       const ov = overridesMap[st.id];
       const recurring = !st.isPerennial && isRecurringTask(st.recurrence);
-      const completedCycles = ov?.completedCycles || [];
+      const hasAssignees = Boolean(st.assignees && st.assignees.length > 0);
+      const sharedCycles = st.sharedCompletedCycles || [];
+      const completedCycles = hasAssignees ? sharedCycles : ov?.completedCycles || [];
       const effectiveDue = recurring
         ? projectTimeToDate(st.dueDate, selectedDate)
         : !isAdminMode && ov?.customDueDate
         ? ov.customDueDate
         : st.dueDate;
-      const status = recurring
-        ? completedCycles.includes(selectedCycleKey)
+      const status = hasAssignees
+        ? recurring
+          ? sharedCycles.includes(selectedCycleKey)
+            ? 'done'
+            : 'pending'
+          : st.sharedStatus === 'done'
+          ? 'done'
+          : st.sharedStatus === 'pending'
+          ? 'pending'
+          : ov?.status || 'pending'
+        : recurring
+        ? (ov?.completedCycles || []).includes(selectedCycleKey)
           ? 'done'
           : 'pending'
         : ov?.status || 'pending';
@@ -576,9 +617,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
         recurrence: st.recurrence || null,
         completedCycles,
         assignees: st.assignees || [],
+        sharedCompletedBy: hasAssignees ? st.sharedCompletedBy || null : null,
         notifyEnabled: Boolean(st.notifyEnabled),
         readAt: ov?.readAt || null,
-        completedAt: ov?.completedAt || null,
+        completedAt: hasAssignees ? st.sharedCompletedAt || ov?.completedAt || null : ov?.completedAt || null,
         reminders: st.reminders,
         attachments: st.attachments,
         createdBy: st.createdBy,
@@ -668,13 +710,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
     });
   }, [ciTasks, overridesMap, isAdminMode, selectedDate, selectedCycleKey]);
 
-  // Banner Amarelo Fixo p/ tarefas forceRead pendentes (CI's + GGL + Loja)
+  // Banner Amarelo Fixo p/ tarefas forceRead pendentes (CI's + GGL + Loja) — aguarda overridesLoaded para nunca piscar tarefas já confirmadas
   const pendingForceReadTasks = useMemo(
     () =>
-      [...mergedCiTasks, ...mergedGroupTasks, ...mergedStoreTasks].filter(
-        (t) => t.forceRead && !t.readAt
-      ),
-    [mergedCiTasks, mergedGroupTasks, mergedStoreTasks]
+      overridesLoaded
+        ? [...mergedCiTasks, ...mergedGroupTasks, ...mergedStoreTasks].filter(
+            (t) => t.forceRead && !t.readAt
+          )
+        : [],
+    [overridesLoaded, mergedCiTasks, mergedGroupTasks, mergedStoreTasks]
   );
 
   const visibleTasks = useMemo(() => {
@@ -886,8 +930,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
     if (!profile || (task.source !== 'ci' && task.source !== 'group' && task.source !== 'store')) {
       return;
     }
-    const ref = doc(db, 'users', profile.uid, 'task_overrides', task.id);
     const existing = overridesMap[task.id];
+    if (existing?.readAt) return;
+    const ref = doc(db, 'users', profile.uid, 'task_overrides', task.id);
     await setDoc(
       ref,
       {
@@ -914,6 +959,33 @@ export const Dashboard: React.FC<DashboardProps> = ({
     if (!profile || !canCompleteTask(task)) return;
     const nextDone = task.status !== 'done';
     const recurring = !task.isPerennial && isRecurringTask(task.recurrence);
+
+    // Tarefas da aba LOJA com @apelido citado: conclusão compartilhada em tempo real para toda a equipe visualizar
+    if (task.source === 'store' && task.assignees && task.assignees.length > 0) {
+      const storeRef = doc(db, 'store_tasks', task.id);
+      const actorName = profile.nickname || profile.name;
+      if (recurring) {
+        const cycleKey = toCycleKey(selectedDate);
+        const currentCycles = task.completedCycles || [];
+        const nextCycles = nextDone
+          ? Array.from(new Set([...currentCycles, cycleKey])).slice(-120)
+          : currentCycles.filter((c) => c !== cycleKey);
+        await updateDoc(storeRef, {
+          sharedCompletedCycles: nextCycles,
+          sharedCompletedAt: nextDone ? serverTimestamp() : null,
+          sharedCompletedBy: nextDone ? actorName : null,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(storeRef, {
+          sharedStatus: nextDone ? 'done' : 'pending',
+          sharedCompletedAt: nextDone ? serverTimestamp() : null,
+          sharedCompletedBy: nextDone ? actorName : null,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
 
     if (recurring) {
       const cycleKey = toCycleKey(selectedDate);
@@ -1154,6 +1226,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         ...(a.name ? { name: a.name.trim() } : {}),
         ...(a.chapa ? { chapa: a.chapa.trim() } : {}),
       }));
+      const sanitizedAssigneeEmails = sanitizedAssignees.map((a) => a.email);
       if (draft.id) {
         await updateDoc(doc(db, 'store_tasks', draft.id), {
           title: draft.title,
@@ -1165,6 +1238,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           isPerennial: Boolean(draft.isPerennial),
           recurrence: serializedRecurrence,
           assignees: sanitizedAssignees,
+          assigneeEmails: sanitizedAssigneeEmails,
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,
@@ -1187,6 +1261,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           isPerennial: Boolean(draft.isPerennial),
           recurrence: serializedRecurrence,
           assignees: sanitizedAssignees,
+          assigneeEmails: sanitizedAssigneeEmails,
           notifyEnabled: Boolean(draft.notifyEnabled),
           reminders: reminderTimestamps,
           attachments: draft.attachments,

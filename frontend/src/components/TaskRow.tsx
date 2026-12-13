@@ -124,14 +124,29 @@ export const TaskRow: React.FC<TaskRowProps> = ({
           <Pin className="w-3.5 h-3.5" aria-hidden="true" />
         </span>
       ) : !canComplete ? (
-        <span
-          onClick={(e) => e.stopPropagation()}
-          title="Apenas o(s) colaborador(es) mencionado(s), quem criou ou o Gerente pode concluir"
-          aria-label="Conclusão restrita ao responsável, criador ou Gerente"
-          className="w-4 h-4 rounded-sm border border-slate-200 bg-slate-100 text-slate-400 flex items-center justify-center shrink-0 cursor-not-allowed"
-        >
-          <Lock className="w-2.5 h-2.5" aria-hidden="true" />
-        </span>
+        isDone ? (
+          <span
+            onClick={(e) => e.stopPropagation()}
+            title={
+              task.sharedCompletedBy
+                ? `Concluída por ${task.sharedCompletedBy}`
+                : 'Tarefa concluída (ação restrita ao responsável, criador ou Gerente)'
+            }
+            aria-label="Tarefa concluída"
+            className="w-4 h-4 rounded-sm bg-[#16A34A] border-2 border-[#16A34A] text-white flex items-center justify-center shrink-0 cursor-not-allowed opacity-90"
+          >
+            <Check className="w-2.5 h-2.5 stroke-[3.5]" aria-hidden="true" />
+          </span>
+        ) : (
+          <span
+            onClick={(e) => e.stopPropagation()}
+            title="Apenas o(s) colaborador(es) mencionado(s), quem criou ou o Gerente pode concluir"
+            aria-label="Conclusão restrita ao responsável, criador ou Gerente"
+            className="w-4 h-4 rounded-sm border border-slate-200 bg-slate-100 text-slate-400 flex items-center justify-center shrink-0 cursor-not-allowed"
+          >
+            <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+          </span>
+        )
       ) : (
         <button
           type="button"

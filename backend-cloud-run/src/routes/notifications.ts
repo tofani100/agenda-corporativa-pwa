@@ -498,6 +498,8 @@ async function processScheduledPushesForProject(projectId: string) {
     for (const tDoc of snap.docs) {
       const d = tDoc.data();
       if (d.isPerennial === true) continue;
+      // Se for tarefa de loja com conclusão compartilhada já finalizada, não envia mais Push
+      if (def.scope === 'store' && d.sharedStatus === 'done') continue;
       // Tarefas recorrentes são avaliadas no bloco dedicado abaixo (evita duplicidade no dia de criação)
       if (d.recurrence?.freq && d.recurrence.freq !== 'none') continue;
       // Só dispara notificação agendada se a flag notifyEnabled estiver ligada
@@ -553,6 +555,13 @@ async function processScheduledPushesForProject(projectId: string) {
     for (const tDoc of recSnap.docs) {
       const d = tDoc.data();
       if (d.isPerennial === true || d.notifyEnabled !== true) continue;
+      if (
+        def.scope === 'store' &&
+        Array.isArray(d.sharedCompletedCycles) &&
+        d.sharedCompletedCycles.includes(todayCycleKey)
+      ) {
+        continue;
+      }
       const baseDueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
       if (!baseDueMs) continue;
       const projected = projectRecurringForToday(baseDueMs, d.recurrence);

@@ -129,6 +129,11 @@ export interface SharedTask {
   sortOrder?: number | null;
   recurrence?: TaskRecurrence | null;
   assignees?: TaskAssignee[];
+  assigneeEmails?: string[];
+  sharedStatus?: 'pending' | 'done';
+  sharedCompletedCycles?: string[];
+  sharedCompletedAt?: Date | null;
+  sharedCompletedBy?: string | null;
   reminders: Date[];
   attachments: AttachmentMeta[];
   createdBy: string;
@@ -199,6 +204,7 @@ export interface DisplayTask {
   recurrence?: TaskRecurrence | null;
   completedCycles?: string[];
   assignees?: TaskAssignee[];
+  sharedCompletedBy?: string | null;
   readAt: Date | null;
   completedAt: Date | null;
   reminders: Date[];
