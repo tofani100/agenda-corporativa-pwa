@@ -223,14 +223,18 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   }, [open, targetTab, activeStoreCode]);
 
   const toggleAssignee = (member: TaskAssignee) => {
-    setAssignees((prev) => {
-      const exists = prev.some((a) => a.email === member.email);
-      if (exists) {
-        return prev.filter((a) => a.email !== member.email);
-      }
-      if (prev.length >= 3) return prev;
-      return [...prev, member];
-    });
+    const exists = assignees.some((a) => a.email === member.email);
+    if (exists) {
+      setAssignees((prev) => prev.filter((a) => a.email !== member.email));
+      return;
+    }
+    if (assignees.length >= 3) return;
+    setAssignees((prev) => [...prev, member]);
+    // Ao selecionar um @apelido, ativa automaticamente a flag de notificação Push (no horário)
+    if (!notifyEnabled) {
+      setNotifyEnabled(true);
+      setReminderOffsets((curr) => (curr.length > 0 ? curr : [0]));
+    }
   };
 
   const toggleReminderOffset = (offsetMin: number) => {

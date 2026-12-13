@@ -502,6 +502,23 @@ service cloud.firestore {
         && (items.size() == 0 || (items[0] is string && items[0].size() <= 254));
     }
 
+    function isEmailInStoreAssignees(data, email) {
+      let assignees = data.get('assignees', []);
+      return (
+        data.get('assigneeEmails', []) is list
+        && email in data.get('assigneeEmails', [])
+      ) || (
+        assignees is list
+        && (
+          (assignees.size() > 0 && assignees[0] is map && assignees[0].get('email', '') is string && assignees[0].get('email', '').lower() == email)
+          || (assignees.size() > 1 && assignees[1] is map && assignees[1].get('email', '') is string && assignees[1].get('email', '').lower() == email)
+          || (assignees.size() > 2 && assignees[2] is map && assignees[2].get('email', '') is string && assignees[2].get('email', '').lower() == email)
+          || (assignees.size() > 3 && assignees[3] is map && assignees[3].get('email', '') is string && assignees[3].get('email', '').lower() == email)
+          || (assignees.size() > 4 && assignees[4] is map && assignees[4].get('email', '') is string && assignees[4].get('email', '').lower() == email)
+        )
+      );
+    }
+
     // ===============================================================
     // Domain Validators (Called on BOTH create and update)
     // ===============================================================
@@ -1112,10 +1129,7 @@ service cloud.firestore {
             isAuthorizedInStore(resource.data.storeCode)
             && (
               resource.data.createdBy == request.auth.uid
-              || (
-                resource.data.get('assigneeEmails', []) is list
-                && authEmail() in resource.data.get('assigneeEmails', [])
-              )
+              || isEmailInStoreAssignees(resource.data, authEmail())
             )
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'sharedStatus', 'sharedCompletedCycles', 'sharedCompletedAt', 'sharedCompletedBy', 'updatedAt'
