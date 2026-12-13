@@ -229,7 +229,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const ownStoreName = profile?.storeName || activeStoreName || '';
   const ownStoreGroupId = profile?.groupId || activeStoreGroupId || '';
 
+  const startsOnStoreTab =
+    profile?.jobTitle === 'Assessor de Clientes' ||
+    profile?.jobTitle === 'Líder' ||
+    profile?.jobTitle === 'Supervisor';
+
   const [activeTab, setActiveTab] = useState<TaskTab>(() => {
+    if (startsOnStoreTab && hasStoreAccess) return 'store';
     if (hasGroupAccess) return 'group';
     if (hasCiAccess) return 'ci';
     if (hasStoreAccess) return 'store';
