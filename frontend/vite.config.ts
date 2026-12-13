@@ -33,6 +33,7 @@ export default defineConfig({
       includeAssets: [
         'manifest.webmanifest',
         'push-sw.js',
+        'icons/badge-96x96.png',
         'icons/icon-192x192.png',
         'icons/icon-512x512.png',
         'icons/apple-touch-icon.png',

@@ -29,7 +29,7 @@ self.addEventListener('push', (event) => {
   const options = {
     body: notif.body || 'Nova atualização na sua agenda corporativa.',
     icon: '/icons/icon-192x192.png',
-    badge: '/icons/icon-192x192.png',
+    badge: '/icons/badge-96x96.png',
     tag: data.taskId ? `task-${data.taskId}` : `agenda-pernam-${Date.now()}`,
     renotify: true,
     vibrate: data.forceRead === 'true' ? [250, 100, 250, 100, 250] : [180, 80, 180],
