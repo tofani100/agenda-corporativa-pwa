@@ -466,6 +466,26 @@ async function processScheduledPushesForProject(projectId: string) {
         triggerLabel: `scheduled_${trg.key}`,
       });
 
+      // Remove automaticamente assinaturas expiradas (404/410) de users/{uid}.webPushSubs
+      if (res.expiredEndpoints.length > 0) {
+        const expiredSet = new Set(res.expiredEndpoints);
+        for (const u of candidateUsers) {
+          const hadExpired = u.subs.some((s) => expiredSet.has(s.endpoint));
+          if (!hadExpired) continue;
+          const remaining = u.subs
+            .filter((s) => !expiredSet.has(s.endpoint))
+            .map((s) => ({
+              endpoint: s.endpoint,
+              p256dh: s.keys.p256dh,
+              auth: s.keys.auth,
+            }));
+          u.subs = u.subs.filter((s) => !expiredSet.has(s.endpoint));
+          fs.doc(`users/${u.uid}`)
+            .set({ webPushSubs: remaining }, { merge: true })
+            .catch(() => {});
+        }
+      }
+
       await logRef.set({
         projectId,
         scope: params.scope,

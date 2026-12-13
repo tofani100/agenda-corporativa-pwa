@@ -41,7 +41,16 @@ self.addEventListener('push', (event) => {
     },
   };
 
-  const tasks = [self.registration.showNotification(title, options)];
+  const showSafeNotification = () =>
+    self.registration.showNotification(title, options).catch(() =>
+      self.registration.showNotification(title, {
+        body: options.body,
+        icon: '/icons/icon-192x192.png',
+        data: options.data,
+      })
+    );
+
+  const tasks = [showSafeNotification()];
 
   if (
     typeof self.navigator !== 'undefined' &&
