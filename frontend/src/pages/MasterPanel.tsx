@@ -75,6 +75,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
 
   // Form Colaborador (Whitelist + Chapa + Apelido + Cargo + Loja + GGL) — inicia sempre recolhido
   const [whitelistFormOpen, setWhitelistFormOpen] = useState<boolean>(false);
+  const [openStoreGroups, setOpenStoreGroups] = useState<Record<string, boolean>>({});
   const [email, setEmail] = useState<string>('');
   const [chapa, setChapa] = useState<string>('');
   const [name, setName] = useState<string>('');
@@ -562,6 +563,111 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
     : isRegionalDirector
     ? stores.filter((s) => s.groupId === profile?.groupId)
     : stores.filter((s) => s.code === profile?.storeCode);
+
+  const toggleStoreGroup = (key: string) => {
+    setOpenStoreGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  // Agrupa Colaboradores Autorizados por Unidade (Aba LOJA) + contagem de solicitações pendentes por unidade
+  const groupedStoreUnits = (() => {
+    type UnitGroup = {
+      key: string;
+      code: string;
+      label: string;
+      groupId: string;
+      members: AuthorizedUser[];
+      pendingCount: number;
+    };
+    const map = new Map<string, UnitGroup>();
+
+    // 1. Inclui todas as unidades visíveis conforme são criadas
+    for (const st of visibleStoresForForm) {
+      const code = (st.code || '').trim();
+      if (!code) continue;
+      map.set(code, {
+        key: code,
+        code,
+        label: st.name && st.name.startsWith(code) ? st.name : `${code} ${st.name || ''}`.trim(),
+        groupId: st.groupId || '',
+        members: [],
+        pendingCount: 0,
+      });
+    }
+
+    // 2. Agrupa usuários autorizados em suas respectivas unidades
+    for (const u of users) {
+      const code = (u.storeCode || '').trim();
+      if (!code) {
+        const regKey = '__REGIONAL__';
+        if (!map.has(regKey)) {
+          map.set(regKey, {
+            key: regKey,
+            code: '',
+            label: 'Diretoria Regional (Todas as lojas da GGL)',
+            groupId: u.groupId || '',
+            members: [],
+            pendingCount: 0,
+          });
+        }
+        map.get(regKey)!.members.push(u);
+      } else {
+        if (!map.has(code)) {
+          map.set(code, {
+            key: code,
+            code,
+            label:
+              u.storeName && u.storeName.startsWith(code)
+                ? u.storeName
+                : `${code} ${u.storeName || ''}`.trim(),
+            groupId: u.groupId || '',
+            members: [],
+            pendingCount: 0,
+          });
+        }
+        map.get(code)!.members.push(u);
+      }
+    }
+
+    // 3. Soma solicitações pendentes na unidade correspondente (para exibir selo amarelo na frente da loja)
+    for (const req of pendingRequests) {
+      const reqCode = req.isRegionalOnly ? '' : (req.requestedStoreCode || '').trim();
+      if (!reqCode) {
+        const regKey = '__REGIONAL__';
+        if (!map.has(regKey)) {
+          map.set(regKey, {
+            key: regKey,
+            code: '',
+            label: 'Diretoria Regional (Todas as lojas da GGL)',
+            groupId: req.requestedGroupId || '',
+            members: [],
+            pendingCount: 0,
+          });
+        }
+        map.get(regKey)!.pendingCount += 1;
+      } else {
+        if (!map.has(reqCode)) {
+          map.set(reqCode, {
+            key: reqCode,
+            code: reqCode,
+            label:
+              req.requestedStoreName && req.requestedStoreName.startsWith(reqCode)
+                ? req.requestedStoreName
+                : `${reqCode} ${req.requestedStoreName || ''}`.trim(),
+            groupId: req.requestedGroupId || '',
+            members: [],
+            pendingCount: 0,
+          });
+        }
+        map.get(reqCode)!.pendingCount += 1;
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.key === '__REGIONAL__') return 1;
+      if (b.key === '__REGIONAL__') return -1;
+      return a.code.localeCompare(b.code, 'pt-BR', { numeric: true });
+    });
+  })();
 
   return (
     <main className="max-w-5xl mx-auto px-2.5 py-3 space-y-3">
@@ -1090,17 +1196,63 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
             )}
           </form>
 
-          {/* Lista de Colaboradores */}
+          {/* Lista de Colaboradores agrupados por Unidade (Aba LOJA) em menus colapsáveis */}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
             <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
               Colaboradores Autorizados ({users.length})
             </div>
-            <div className="divide-y divide-slate-100">
-              {users.map((u) => (
-                <div
-                  key={u.email}
-                  className="p-3 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/70"
-                >
+            <div className="divide-y divide-slate-200">
+              {groupedStoreUnits.map((unit) => {
+                const isUnitOpen = Boolean(openStoreGroups[unit.key]);
+                return (
+                  <div key={unit.key}>
+                    <button
+                      type="button"
+                      onClick={() => toggleStoreGroup(unit.key)}
+                      aria-expanded={isUnitOpen}
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 transition cursor-pointer"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <Store className="w-4 h-4 text-[#003399] shrink-0" aria-hidden="true" />
+                        <span className="text-xs sm:text-sm font-extrabold text-[#003399] truncate">
+                          {unit.label}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-extrabold shrink-0">
+                          {unit.members.length}
+                        </span>
+                        {unit.pendingCount > 0 && (
+                          <span
+                            title={`${unit.pendingCount} solicitação(ões) pendente(s) nesta unidade`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFCC00] text-[#003399] text-[10px] font-black shadow-2xs shrink-0"
+                          >
+                            <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>
+                              {unit.pendingCount}{' '}
+                              {unit.pendingCount === 1 ? 'solicitação' : 'solicitações'}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#003399] shrink-0 transition-transform duration-200 ${
+                          isUnitOpen ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {isUnitOpen && (
+                      <div className="divide-y divide-slate-100 border-t border-slate-100 bg-slate-50/40">
+                        {unit.members.length === 0 ? (
+                          <p className="px-4 py-3 text-xs text-slate-500">
+                            Nenhum colaborador autorizado nesta unidade ainda.
+                          </p>
+                        ) : (
+                          unit.members.map((u) => (
+                            <div
+                              key={u.email}
+                              className="p-3 bg-white flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/70"
+                            >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {u.chapa && (
@@ -1221,8 +1373,14 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                       </div>
                     </div>
                   )}
-                </div>
-              ))}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </>
