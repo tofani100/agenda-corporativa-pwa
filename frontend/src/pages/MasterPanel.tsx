@@ -24,6 +24,7 @@ import {
   BadgeCheck,
   Clock,
   XCircle,
+  ChevronDown,
 } from 'lucide-react';
 import { db } from '../services/firebase';
 import {
@@ -72,7 +73,8 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
   const isDefaultGglViewerJob = (title?: string) =>
     title === 'Diretor Regional' || title === 'Gerente' || title === 'Supervisor';
 
-  // Form Colaborador (Whitelist + Chapa + Apelido + Cargo + Loja + GGL)
+  // Form Colaborador (Whitelist + Chapa + Apelido + Cargo + Loja + GGL) — inicia sempre recolhido
+  const [whitelistFormOpen, setWhitelistFormOpen] = useState<boolean>(false);
   const [email, setEmail] = useState<string>('');
   const [chapa, setChapa] = useState<string>('');
   const [name, setName] = useState<string>('');
@@ -551,6 +553,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
     setCanPostToGroup(u.canPostToGroup);
     setSelectedStoreCode(u.storeCode || '');
     setCanPostToStore(u.canPostToStore);
+    setWhitelistFormOpen(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -846,10 +849,26 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
             onSubmit={handleAuthorizeUser}
             className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs space-y-3"
           >
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#003399]">
-              Autorizar / Editar Colaborador na Whitelist
-            </h2>
+            <button
+              type="button"
+              onClick={() => setWhitelistFormOpen((prev) => !prev)}
+              aria-expanded={whitelistFormOpen}
+              className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#003399]">
+                <UserPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Autorizar / Editar Colaborador na Whitelist</span>
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-[#003399] shrink-0 transition-transform duration-200 ${
+                  whitelistFormOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
 
+            {whitelistFormOpen && (
+              <>
             <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5">
               <div className="sm:col-span-2">
                 <label htmlFor="wl-email" className="block text-[11px] font-bold text-slate-700 mb-0.5">
@@ -1067,6 +1086,8 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                 {saving ? 'Salvando...' : 'Salvar Colaborador na Whitelist'}
               </button>
             </div>
+              </>
+            )}
           </form>
 
           {/* Lista de Colaboradores */}
