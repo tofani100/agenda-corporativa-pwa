@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   collection,
   doc,
+  getDocs,
   onSnapshot,
   query,
   where,
@@ -519,9 +520,23 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
     setSaving(true);
     setFeedback(null);
     try {
+      const targetEmail = u.email.toLowerCase().trim();
       await deleteDoc(doc(db, 'authorized_users', u.email));
+
+      // Remove também o perfil em /users/{uid} (eliminando imediatamente assinaturas Push órfãs) e eventual solicitação pendente
+      try {
+        const uSnap = await getDocs(
+          query(collection(db, 'users'), where('email', '==', targetEmail))
+        );
+        await Promise.all(uSnap.docs.map((d) => deleteDoc(d.ref)));
+      } catch (cleanupErr) {
+        console.warn('[Delete User Profile Cleanup]:', cleanupErr);
+      }
+
+      deleteDoc(doc(db, 'access_requests', targetEmail)).catch(() => {});
+
       setConfirmDeleteEmail(null);
-      setFeedback(`Usuário "${u.name || u.email}" excluído definitivamente da Whitelist.`);
+      setFeedback(`Usuário "${u.name || u.email}" excluído definitivamente da Whitelist e de notificações.`);
     } catch (err: any) {
       setFeedback(`Erro ao excluir usuário: ${err?.message || 'verifique permissões'}`);
     } finally {

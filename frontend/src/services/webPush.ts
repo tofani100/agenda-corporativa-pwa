@@ -226,6 +226,25 @@ export async function subscribeUserToWebPush(
   }
 }
 
+export async function unsubscribeDeviceWebPush(): Promise<void> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(
+      regs.map(async (reg) => {
+        try {
+          const sub = await reg.pushManager?.getSubscription();
+          if (sub) await sub.unsubscribe();
+        } catch {
+          // ignora erro pontual
+        }
+      })
+    );
+  } catch {
+    // ignora
+  }
+}
+
 /**
  * Sincroniza silenciosamente a assinatura do dispositivo quando a permissão já foi concedida.
  */
@@ -303,10 +322,35 @@ export async function dispatchWebPushToScope(params: {
         ? query(collection(db, 'users'), where('storeCode', '==', params.storeCode))
         : query(collection(db, 'users'), where('groupId', '==', params.groupId));
 
-    const snap = await getDocs(targetQuery);
+    const wlQuery =
+      params.scope === 'store' && params.storeCode
+        ? query(collection(db, 'authorized_users'), where('storeCode', '==', params.storeCode))
+        : query(collection(db, 'authorized_users'), where('groupId', '==', params.groupId));
+
+    const [snap, wlSnap] = await Promise.all([
+      getDocs(targetQuery),
+      getDocs(wlQuery).catch(() => null),
+    ]);
+
+    const activeEmails = new Set<string>();
+    if (wlSnap) {
+      wlSnap.forEach((aDoc) => {
+        const ad = aDoc.data();
+        if (ad.active === true) {
+          const em = String(ad.email || aDoc.id || '').toLowerCase().trim();
+          if (em) activeEmails.add(em);
+        }
+      });
+    }
+
     const subscriptions: StoredWebPushSub[] = [];
     snap.forEach((uDoc) => {
-      const subs = uDoc.data().webPushSubs;
+      const uData = uDoc.data();
+      const email = String(uData.email || '').toLowerCase().trim();
+      if (wlSnap && (!email || !activeEmails.has(email))) {
+        return;
+      }
+      const subs = uData.webPushSubs;
       if (Array.isArray(subs)) {
         for (const s of subs) {
           if (s && typeof s.endpoint === 'string' && s.p256dh && s.auth) {

@@ -272,11 +272,47 @@ async function processScheduledPushesForProject(projectId: string) {
   const queryDueStart = admin.firestore.Timestamp.fromMillis(nowMs - 40 * 60 * 1000);
   const queryDueEnd = admin.firestore.Timestamp.fromMillis(nowMs + 65 * 60 * 1000);
 
-  // 1. Carrega todos os usuários com assinaturas Web Push ativas
-  const usersSnap = await fs.collection('users').get();
+  // 1. Carrega Whitelist ativa (authorized_users) para garantir que excluídos/bloqueados NUNCA recebam Push
+  const [authSnap, usersSnap] = await Promise.all([
+    fs.collection('authorized_users').get(),
+    fs.collection('users').get(),
+  ]);
+
+  const activeWhitelist = new Map<
+    string,
+    { groupId: string; storeCode: string; hasGroupAccess: boolean; jobTitle: string; role: string }
+  >();
+  authSnap.forEach((aDoc) => {
+    const ad = aDoc.data();
+    if (ad.active !== true) return;
+    const email = String(ad.email || aDoc.id || '').toLowerCase().trim();
+    if (!email) return;
+    activeWhitelist.set(email, {
+      groupId: String(ad.groupId || ''),
+      storeCode: String(ad.storeCode || ''),
+      hasGroupAccess: ad.hasGroupAccess !== false,
+      jobTitle: String(ad.jobTitle || ''),
+      role: String(ad.role || 'user'),
+    });
+  });
+
+  // 2. Carrega apenas usuários ATIVOS na Whitelist com assinaturas Web Push válidas
   const usersWithPush: CachedUserSubs[] = [];
   usersSnap.forEach((uDoc) => {
     const d = uDoc.data();
+    const email = String(d.email || '').toLowerCase().trim();
+    const wl = email ? activeWhitelist.get(email) : undefined;
+
+    if (!wl) {
+      // Usuário excluído da Whitelist ou bloqueado (active != true): limpa assinaturas órfãs e ignora
+      if (Array.isArray(d.webPushSubs) && d.webPushSubs.length > 0) {
+        fs.doc(`users/${uDoc.id}`)
+          .set({ webPushSubs: [] }, { merge: true })
+          .catch(() => {});
+      }
+      return;
+    }
+
     if (!Array.isArray(d.webPushSubs) || d.webPushSubs.length === 0) return;
     const subs: WebPushType.PushSubscription[] = [];
     for (const raw of d.webPushSubs) {
@@ -286,9 +322,9 @@ async function processScheduledPushesForProject(projectId: string) {
     if (subs.length > 0) {
       usersWithPush.push({
         uid: uDoc.id,
-        email: String(d.email || '').toLowerCase().trim(),
-        groupId: String(d.groupId || ''),
-        storeCode: String(d.storeCode || ''),
+        email,
+        groupId: wl.groupId || String(d.groupId || ''),
+        storeCode: wl.storeCode || String(d.storeCode || ''),
         subs,
       });
     }

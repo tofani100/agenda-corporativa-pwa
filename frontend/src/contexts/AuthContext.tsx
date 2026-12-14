@@ -12,6 +12,7 @@ import {
 import {
   doc,
   getDoc,
+  getDocFromServer,
   setDoc,
   updateDoc,
   onSnapshot,
@@ -28,6 +29,7 @@ import {
   subscribeUserToWebPush,
   syncExistingWebPushSubscription,
   sendSelfTestWebPush,
+  unsubscribeDeviceWebPush,
 } from '../services/webPush';
 import { AccessRequest, UserProfile } from '../types';
 
@@ -115,6 +117,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           async (whitelistSnap) => {
           // Caso 1: Usuário explicitamente bloqueado na Whitelist (active: false)
           if (whitelistSnap.exists() && whitelistSnap.data()?.active !== true) {
+            unsubscribeDeviceWebPush().catch(() => {});
             setProfile(null);
             setFirebaseUser(null);
             setPendingApprovalUser(null);
@@ -126,8 +129,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             return;
           }
 
-          // Caso 2: Novo colaborador ainda não cadastrado na Whitelist -> direciona para preenchimento obrigatório de GGL + Loja (ou Diretor Regional)
+          // Caso 2: Novo colaborador ou usuário excluído da Whitelist -> revoga Push do aparelho e bloqueia acesso à agenda
           if (!whitelistSnap.exists()) {
+            unsubscribeDeviceWebPush().catch(() => {});
             let existingRequest: AccessRequest | null = null;
             try {
               const reqSnap = await getDoc(doc(db, 'access_requests', emailLower));
@@ -169,6 +173,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           // Caso 3: Usuário autorizado e ativo na Whitelist!
+          // Se veio apenas do cache offline do PWA, confirma em 2º plano com o servidor para derrubar imediatamente excluídos/bloqueados
+          if (whitelistSnap.metadata.fromCache) {
+            getDocFromServer(whitelistRef)
+              .then(async (liveSnap) => {
+                if (!liveSnap.exists() || liveSnap.data()?.active !== true) {
+                  await unsubscribeDeviceWebPush().catch(() => {});
+                  setProfile(null);
+                  setFirebaseUser(null);
+                  setPendingApprovalUser(null);
+                  setUnauthorizedMessage(
+                    `Acesso revogado: o e-mail "${emailLower}" não está mais autorizado na plataforma.`
+                  );
+                  await signOut(auth);
+                }
+              })
+              .catch(() => {
+                // Realmente offline: segue com cache local
+              });
+          }
+
           const authData = whitelistSnap.data();
           const userDocRef = doc(db, 'users', user.uid);
 
