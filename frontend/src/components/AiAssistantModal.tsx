@@ -11,7 +11,11 @@ import {
 } from 'lucide-react';
 import { AiParsedTask, AiSmartFilter, TaskTab } from '../types';
 import { buildSmartFilterWithAi, parseTaskWithAi } from '../services/aiService';
-import { mergeSpeechText, useSpeechToText } from '../hooks/useSpeechToText';
+import { mergeSpeechText } from '../hooks/useSpeechToText';
+import {
+  formatRecordingTimer,
+  useContinuousVoiceRecorder,
+} from '../hooks/useContinuousVoiceRecorder';
 
 interface AiAssistantModalProps {
   open: boolean;
@@ -43,13 +47,16 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
 
   const {
     supported: speechSupported,
-    listeningTarget,
-    interimText,
+    recordingTarget,
+    transcribingTarget,
+    elapsedSec,
     error: speechError,
-    startListening,
-    stopListening,
-  } = useSpeechToText();
-  const listening = listeningTarget === 'ai_prompt';
+    startRecording,
+    stopRecording,
+    cancelRecording,
+  } = useContinuousVoiceRecorder();
+  const isRecording = recordingTarget === 'ai_prompt';
+  const isTranscribing = transcribingTarget === 'ai_prompt';
 
   useEffect(() => {
     setMode(initialMode);
@@ -65,10 +72,10 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
         dialog.showModal();
       }
     } else if (dialog.open) {
-      stopListening();
+      cancelRecording();
       dialog.close();
     }
-  }, [open, stopListening]);
+  }, [open, cancelRecording]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -76,7 +83,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
 
     const handleClose = () => {
       dialog.returnValue = '';
-      stopListening();
+      cancelRecording();
       onClose();
     };
     dialog.addEventListener('close', handleClose);
@@ -100,25 +107,27 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
       dialog.removeEventListener('close', handleClose);
       if (handleBackdropClick) dialog.removeEventListener('click', handleBackdropClick);
     };
-  }, [onClose, stopListening]);
+  }, [onClose, cancelRecording]);
 
   const toggleVoiceInput = () => {
+    if (isTranscribing) return;
+
     if (!speechSupported) {
       setStatusHint(
-        'Reconhecimento de voz nativo indisponível neste navegador; digite seu pedido abaixo.'
+        'Gravação contínua de voz indisponível neste navegador; digite seu pedido abaixo.'
       );
       return;
     }
 
-    if (listening) {
-      stopListening();
+    if (isRecording) {
+      stopRecording();
       setStatusHint(null);
       return;
     }
 
     setStatusHint(null);
-    startListening('ai_prompt', (chunk) => {
-      setInputText((prev) => mergeSpeechText(prev, chunk));
+    void startRecording('ai_prompt', (transcript) => {
+      setInputText((prev) => mergeSpeechText(prev, transcript));
     });
   };
 
@@ -135,7 +144,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    stopListening();
+    if (isRecording || isTranscribing) return;
     if (!inputText.trim() || processing) return;
 
     setProcessing(true);
@@ -241,21 +250,37 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                     ? 'Ex: "Amanhã às 8h30 conferir precificação do setor de Lar e avisar todo o grupo com prioridade alta"'
                     : 'Ex: "Mostre só o que é urgente hoje do grupo que ainda não fiz"'
                 }
-                className="w-full px-3 py-2.5 pr-12 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
+                className={`w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC] ${
+                  isRecording ? 'pr-24' : 'pr-12'
+                }`}
               />
               <button
                 type="button"
                 onClick={toggleVoiceInput}
-                aria-label={listening ? 'Parar gravação de voz' : 'Ditar por voz'}
-                title="Entrada por Voz"
-                className={`absolute right-2.5 bottom-2.5 p-2 rounded-xl transition cursor-pointer ${
-                  listening
-                    ? 'bg-red-600 text-white animate-pulse'
-                    : 'bg-[#FFCC00] text-[#003399] hover:brightness-95'
+                disabled={isTranscribing}
+                aria-label={
+                  isRecording
+                    ? 'Parar gravação e transcrever'
+                    : isTranscribing
+                      ? 'Transcrevendo áudio'
+                      : 'Ditar por voz'
+                }
+                title={isRecording ? 'Parar e transcrever áudio' : 'Entrada por Voz Contínua'}
+                className={`absolute right-2.5 bottom-2.5 inline-flex items-center gap-1.5 rounded-xl font-bold text-xs transition cursor-pointer disabled:opacity-70 ${
+                  isRecording
+                    ? 'px-2.5 py-2 bg-red-600 text-white animate-pulse shadow-sm'
+                    : isTranscribing
+                      ? 'p-2 bg-[#003399] text-white'
+                      : 'p-2 bg-[#FFCC00] text-[#003399] hover:brightness-95'
                 }`}
               >
-                {listening ? (
-                  <MicOff className="w-4 h-4" aria-hidden="true" />
+                {isTranscribing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : isRecording ? (
+                  <>
+                    <MicOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span className="tabular-nums">{formatRecordingTimer(elapsedSec)}</span>
+                  </>
                 ) : (
                   <Mic className="w-4 h-4" aria-hidden="true" />
                 )}
@@ -286,14 +311,20 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
             ))}
           </div>
 
-          {listening && (
-            <div className="px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs text-[#B91C1C] font-semibold flex items-center gap-2">
+          {isRecording && (
+            <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-[#B91C1C] font-semibold flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-[#B91C1C] animate-ping shrink-0" />
-              <span className="truncate">
-                {interimText
-                  ? `Ouvindo: "${interimText}"`
-                  : 'Microfone ativo — fale continuamente e toque em Gerar Tarefa quando concluir.'}
+              <span>
+                Gravando ({formatRecordingTimer(elapsedSec)}) — pode pausar para pensar; toque no
+                botão vermelho quando terminar para transcrever.
               </span>
+            </div>
+          )}
+
+          {isTranscribing && (
+            <div className="px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs text-[#003399] font-semibold flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+              <span>Transcrevendo sua fala com Gemini...</span>
             </div>
           )}
 
@@ -317,7 +348,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
 
             <button
               type="submit"
-              disabled={!inputText.trim() || processing}
+              disabled={!inputText.trim() || processing || isRecording || isTranscribing}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FFCC00] text-[#003399] font-extrabold text-xs shadow-xs hover:brightness-95 disabled:opacity-50 cursor-pointer"
             >
               {processing ? (
