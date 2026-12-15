@@ -36,7 +36,11 @@ import {
   polishVisitText,
   updateStoreVisit,
 } from '../services/storeVisitService';
-import { mergeSpeechText, useSpeechToText } from '../hooks/useSpeechToText';
+import { mergeSpeechText } from '../hooks/useSpeechToText';
+import {
+  formatRecordingTimer,
+  useContinuousVoiceRecorder,
+} from '../hooks/useContinuousVoiceRecorder';
 
 interface RegionalStoreVisitPanelProps {
   storeCode: string;
@@ -90,12 +94,14 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
 
   const {
     supported: speechSupported,
-    listeningTarget,
-    interimText,
+    recordingTarget: listeningTarget,
+    transcribingTarget,
+    elapsedSec,
     error: speechError,
-    startListening,
-    stopListening,
-  } = useSpeechToText();
+    startRecording,
+    stopRecording,
+    cancelRecording: stopListening,
+  } = useContinuousVoiceRecorder();
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestVisitIdRef = useRef<string>('');
@@ -272,15 +278,23 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
   };
 
   const handleToggleFreeVoice = () => {
-    startListening('free_notes', (chunk) => {
-      setFreeNotes((prev) => {
-        const updated = mergeSpeechText(prev, chunk);
-        if (updated !== prev) {
-          scheduleAutoSave({ freeNotes: updated });
-        }
-        return updated;
-      });
-    });
+    if (listeningTarget === 'free_notes') {
+      stopRecording();
+      return;
+    }
+    void startRecording(
+      'free_notes',
+      (transcript) => {
+        setFreeNotes((prev) => {
+          const updated = mergeSpeechText(prev, transcript);
+          if (updated !== prev) {
+            scheduleAutoSave({ freeNotes: updated });
+          }
+          return updated;
+        });
+      },
+      storeLabel
+    );
   };
 
   const handlePolishFreeNotes = async () => {
@@ -321,16 +335,25 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
   };
 
   const handleToggleStructuralVoice = (id: string) => {
-    startListening(`struct_${id}`, (chunk) => {
-      setStructural((prev) => {
-        const next = prev.map((item) => {
-          if (item.id !== id) return item;
-          return { ...item, answer: mergeSpeechText(item.answer, chunk) };
+    const targetKey = `struct_${id}`;
+    if (listeningTarget === targetKey) {
+      stopRecording();
+      return;
+    }
+    void startRecording(
+      targetKey,
+      (transcript) => {
+        setStructural((prev) => {
+          const next = prev.map((item) => {
+            if (item.id !== id) return item;
+            return { ...item, answer: mergeSpeechText(item.answer, transcript) };
+          });
+          scheduleAutoSave({ structuralChecklist: next });
+          return next;
         });
-        scheduleAutoSave({ structuralChecklist: next });
-        return next;
-      });
-    });
+      },
+      storeLabel
+    );
   };
 
   const handleAddStructuralQuestion = () => {
@@ -351,9 +374,17 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
 
   // --- Handlers Tópico 3: Compromissos ---
   const handleToggleCommitmentVoice = () => {
-    startListening('new_commitment', (chunk) => {
-      setNewCommitmentText((prev) => mergeSpeechText(prev, chunk));
-    });
+    if (listeningTarget === 'new_commitment') {
+      stopRecording();
+      return;
+    }
+    void startRecording(
+      'new_commitment',
+      (transcript) => {
+        setNewCommitmentText((prev) => mergeSpeechText(prev, transcript));
+      },
+      storeLabel
+    );
   };
 
   const handlePolishCommitmentInput = async () => {
@@ -665,17 +696,23 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
                   {speechSupported && (
                     <button
                       type="button"
+                      disabled={transcribingTarget === 'free_notes'}
                       onClick={handleToggleFreeVoice}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold shadow-2xs transition cursor-pointer shrink-0 ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold shadow-2xs transition cursor-pointer shrink-0 disabled:opacity-60 ${
                         listeningTarget === 'free_notes'
-                          ? 'bg-[#B91C1C] text-white animate-pulse'
+                          ? 'bg-[#B91C1C] text-white'
                           : 'bg-[#FFCC00] hover:brightness-95 text-[#003399]'
                       }`}
                     >
-                      {listeningTarget === 'free_notes' ? (
+                      {transcribingTarget === 'free_notes' ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                          <span>Transcrevendo...</span>
+                        </>
+                      ) : listeningTarget === 'free_notes' ? (
                         <>
                           <MicOff className="w-4 h-4" aria-hidden="true" />
-                          <span>Parar Ditado</span>
+                          <span>Parar e Transcrever ({formatRecordingTimer(elapsedSec)})</span>
                         </>
                       ) : (
                         <>
@@ -706,11 +743,20 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
               </div>
 
               {listeningTarget === 'free_notes' && (
-                <div className="px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs text-[#B91C1C] font-semibold flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#B91C1C] animate-ping shrink-0" />
-                  <span className="truncate">
-                    {interimText ? `Ouvindo: "${interimText}"` : 'Microfone ativo — pode falar...'}
+                <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-[#B91C1C] font-semibold flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#B91C1C] animate-pulse shrink-0" />
+                  <span>
+                    Gravando <strong>{formatRecordingTimer(elapsedSec)}</strong> — pode pausar para
+                    refletir à vontade. Só finaliza quando você tocar em{' '}
+                    <strong>Parar e Transcrever</strong>.
                   </span>
+                </div>
+              )}
+
+              {transcribingTarget === 'free_notes' && (
+                <div className="px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs text-[#003399] font-semibold flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  <span>Transcrevendo toda a sua narração em Português (BR)...</span>
                 </div>
               )}
 
@@ -814,9 +860,20 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
                       ))}
                     </div>
 
-                    {isListeningThis && interimText && (
-                      <p className="text-[11px] text-[#B91C1C] font-semibold">
-                        Ouvindo: &ldquo;{interimText}&rdquo;
+                    {isListeningThis && (
+                      <p className="text-[11px] text-[#B91C1C] font-semibold flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-[#B91C1C] animate-pulse shrink-0" />
+                        <span>
+                          Gravando {formatRecordingTimer(elapsedSec)} — toque no microfone vermelho
+                          para finalizar e transcrever.
+                        </span>
+                      </p>
+                    )}
+
+                    {transcribingTarget === `struct_${item.id}` && (
+                      <p className="text-[11px] text-[#003399] font-semibold flex items-center gap-1.5">
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
+                        <span>Transcrevendo narração...</span>
                       </p>
                     )}
 
@@ -886,17 +943,23 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
                   {speechSupported && (
                     <button
                       type="button"
+                      disabled={transcribingTarget === 'new_commitment'}
                       onClick={handleToggleCommitmentVoice}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer shrink-0 ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer shrink-0 disabled:opacity-60 ${
                         listeningTarget === 'new_commitment'
-                          ? 'bg-[#B91C1C] text-white animate-pulse'
+                          ? 'bg-[#B91C1C] text-white'
                           : 'bg-[#FFCC00] hover:brightness-95 text-[#003399]'
                       }`}
                     >
-                      {listeningTarget === 'new_commitment' ? (
+                      {transcribingTarget === 'new_commitment' ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          <span>Transcrevendo...</span>
+                        </>
+                      ) : listeningTarget === 'new_commitment' ? (
                         <>
                           <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Parar</span>
+                          <span>Parar ({formatRecordingTimer(elapsedSec)})</span>
                         </>
                       ) : (
                         <>
@@ -925,9 +988,20 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
                 </div>
               </div>
 
-              {listeningTarget === 'new_commitment' && interimText && (
-                <p className="text-[11px] text-[#B91C1C] font-semibold">
-                  Ouvindo: &ldquo;{interimText}&rdquo;
+              {listeningTarget === 'new_commitment' && (
+                <p className="text-[11px] text-[#B91C1C] font-semibold flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#B91C1C] animate-pulse shrink-0" />
+                  <span>
+                    Gravando {formatRecordingTimer(elapsedSec)} — toque em Parar quando terminar de
+                    falar para transcrever.
+                  </span>
+                </p>
+              )}
+
+              {transcribingTarget === 'new_commitment' && (
+                <p className="text-[11px] text-[#003399] font-semibold flex items-center gap-1.5">
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
+                  <span>Transcrevendo narração...</span>
                 </p>
               )}
 

@@ -32,6 +32,7 @@ async function callSingleGeminiModel(params: {
   apiKey: string;
   model: string;
   prompt: string;
+  inlineData?: { mimeType: string; data: string };
   expectJson?: boolean;
   timeoutMs: number;
 }): Promise<{ text: string; model: string }> {
@@ -49,6 +50,16 @@ async function callSingleGeminiModel(params: {
       generationConfig.responseMimeType = 'application/json';
     }
 
+    const requestParts: Array<Record<string, unknown>> = [{ text: params.prompt }];
+    if (params.inlineData) {
+      requestParts.push({
+        inlineData: {
+          mimeType: params.inlineData.mimeType,
+          data: params.inlineData.data,
+        },
+      });
+    }
+
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${params.model}:generateContent?key=${params.apiKey}`,
       {
@@ -56,7 +67,7 @@ async function callSingleGeminiModel(params: {
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
+          contents: [{ role: 'user', parts: requestParts }],
           generationConfig,
         }),
       }
@@ -85,6 +96,7 @@ async function callSingleGeminiModel(params: {
 
 async function callGeminiGenerate(params: {
   prompt: string;
+  inlineData?: { mimeType: string; data: string };
   expectJson?: boolean;
   timeoutMs?: number;
 }): Promise<{ text: string; model: string }> {
@@ -103,6 +115,7 @@ async function callGeminiGenerate(params: {
           apiKey,
           model,
           prompt: params.prompt,
+          inlineData: params.inlineData,
           expectJson: params.expectJson,
           timeoutMs,
         })
@@ -117,8 +130,9 @@ async function callGeminiGenerate(params: {
           apiKey,
           model,
           prompt: params.prompt,
+          inlineData: params.inlineData,
           expectJson: params.expectJson,
-          timeoutMs: 9000,
+          timeoutMs: Math.max(9000, timeoutMs),
         });
       } catch (err) {
         lastErr = err;
@@ -828,3 +842,74 @@ ${trimmed}
     polishedText: fallbackPolishPtBr(trimmed),
   });
 });
+
+/**
+ * POST /api/ai/transcribe-audio
+ * Transcreve gravação contínua de voz (MediaRecorder) em Português (BR) profissional.
+ * Permite pausas longas de reflexão durante a narração — só transcreve quando o usuário finaliza.
+ */
+aiRouter.post(
+  '/transcribe-audio',
+  requireFirebaseAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const audioBase64 = String(req.body?.audioBase64 || '').trim();
+    const rawMime = String(req.body?.mimeType || 'audio/webm').trim();
+    const storeLabel = String(req.body?.storeLabel || '').trim();
+
+    if (!audioBase64 || audioBase64.length < 32) {
+      res.status(400).json({ error: 'Áudio vazio ou muito curto para transcrição.' });
+      return;
+    }
+
+    // Normaliza MIME (remove parâmetros como ";codecs=opus")
+    const baseMime = rawMime.split(';')[0].trim().toLowerCase() || 'audio/webm';
+    const allowedMimes = new Set([
+      'audio/webm',
+      'audio/mp4',
+      'audio/m4a',
+      'audio/ogg',
+      'audio/wav',
+      'audio/mpeg',
+      'audio/aac',
+    ]);
+    const safeMime = allowedMimes.has(baseMime) ? baseMime : 'audio/webm';
+
+    const prompt = `Você é um transcritor executivo especialista em Português do Brasil (PT-BR) para visitas regionais de varejo (Pernambucanas)${
+      storeLabel ? ` na loja "${storeLabel}"` : ''
+    }.
+
+Transcreva FIELMENTE toda a narração falada no áudio anexado seguindo rigorosamente estas regras:
+1. Capture TODA a fala do início ao fim do áudio, ignorando pausas longas de silêncio ou reflexão no meio da gravação.
+2. Escreva em Português do Brasil impecável (ortografia, acentuação, pontuação, concordância e maiúsculas corretas, inclusive nomes de cidades, pessoas e códigos de lojas).
+3. Elimine apenas hesitações ("é...", "hã...", "hum...") ou repetições involuntárias, preservando 100% das ideias, fatos, números e combinados ditos.
+4. NÃO invente informações, NÃO adicione comentários introdutórios (como "Aqui está a transcrição:") e NÃO use aspas ao redor do texto.
+5. Se o áudio contiver apenas silêncio ou ruído sem fala inteligível, responda exatamente: [SILENCIO]`;
+
+    try {
+      const { text, model } = await callGeminiGenerate({
+        prompt,
+        inlineData: {
+          mimeType: safeMime,
+          data: audioBase64,
+        },
+        timeoutMs: 45000,
+      });
+
+      const cleaned = text.trim();
+      const isSilence =
+        !cleaned || cleaned === '[SILENCIO]' || cleaned.toUpperCase() === '[SILÊNCIO]';
+
+      res.json({
+        success: true,
+        engine: model,
+        text: isSilence ? '' : cleaned,
+      });
+    } catch (err: any) {
+      console.error('[AI transcribe-audio error]:', err?.message);
+      res.status(502).json({
+        success: false,
+        error: 'Não foi possível transcrever o áudio agora. Tente novamente em instantes.',
+      });
+    }
+  }
+);
