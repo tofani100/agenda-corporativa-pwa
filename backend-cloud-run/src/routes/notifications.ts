@@ -72,6 +72,7 @@ async function sendWebPushBatch(
     taskId?: string;
     tab?: string;
     forceRead?: boolean;
+    alertMode?: 'push' | 'alarm' | 'call';
     triggerLabel?: string;
     url?: string;
     badgeCount?: number;
@@ -91,13 +92,14 @@ async function sendWebPushBatch(
     return { sentCount: 0, failureCount: 0, expiredEndpoints: [] };
   }
 
+  const isAlarm = payloadObj.alertMode === 'alarm' || payloadObj.alertMode === 'call';
   const targetUrl =
     typeof payloadObj.url === 'string' && payloadObj.url.startsWith('/')
       ? payloadObj.url
       : payloadObj.taskId
       ? `/?task=${encodeURIComponent(String(payloadObj.taskId))}${
           payloadObj.tab ? `&tab=${encodeURIComponent(String(payloadObj.tab))}` : ''
-        }`
+        }${isAlarm ? '&alarm=1' : ''}`
       : '/';
 
   const payloadJson = JSON.stringify({
@@ -109,6 +111,7 @@ async function sendWebPushBatch(
       taskId: String(payloadObj.taskId || ''),
       tab: String(payloadObj.tab || ''),
       forceRead: payloadObj.forceRead ? 'true' : 'false',
+      alertMode: isAlarm ? payloadObj.alertMode : 'push',
       triggerLabel: String(payloadObj.triggerLabel || 'instant'),
       url: targetUrl,
       badgeCount: typeof payloadObj.badgeCount === 'number' ? payloadObj.badgeCount : undefined,
@@ -124,7 +127,7 @@ async function sendWebPushBatch(
       try {
         await webpush.sendNotification(sub, payloadJson, {
           TTL: 60 * 60 * 12,
-          urgency: payloadObj.forceRead ? 'high' : 'normal',
+          urgency: payloadObj.forceRead || isAlarm ? 'high' : 'normal',
         });
         sentCount++;
       } catch (err: any) {
@@ -438,6 +441,7 @@ async function processScheduledPushesForProject(projectId: string) {
     scopeLabel: string;
     cycleKey?: string;
     assigneeEmails?: string[];
+    alertMode?: 'push' | 'alarm' | 'call';
   }) => {
     const triggers: Array<{ key: string; timeMs: number; prefix: string }> = [];
 
@@ -493,12 +497,16 @@ async function processScheduledPushesForProject(projectId: string) {
 
       if (targetSubs.length === 0) continue;
 
+      const isAlarmMode = params.alertMode === 'alarm' || params.alertMode === 'call';
       const res = await sendWebPushBatch(targetSubs, {
-        title: `${trg.prefix} • ${params.scopeLabel}`,
+        title: isAlarmMode
+          ? `📞 Alarme • ${params.scopeLabel}`
+          : `${trg.prefix} • ${params.scopeLabel}`,
         body: params.title,
         taskId: params.taskId,
         tab: params.scope,
-        forceRead: params.forceRead || trg.key === 'due',
+        forceRead: params.forceRead || trg.key === 'due' || isAlarmMode,
+        alertMode: params.alertMode || 'push',
         triggerLabel: `scheduled_${trg.key}`,
       });
 
@@ -698,6 +706,7 @@ async function processScheduledPushesForProject(projectId: string) {
         forceRead: false,
         ownerUid: u.uid,
         scopeLabel: 'Minha Agenda (Eu)',
+        alertMode: d.alertMode === 'alarm' || d.alertMode === 'call' ? d.alertMode : 'push',
       });
     }
 
@@ -735,6 +744,7 @@ async function processScheduledPushesForProject(projectId: string) {
         ownerUid: u.uid,
         scopeLabel: 'Minha Agenda (Eu)',
         cycleKey: todayCycleKey,
+        alertMode: d.alertMode === 'alarm' || d.alertMode === 'call' ? d.alertMode : 'push',
       });
     }
   }

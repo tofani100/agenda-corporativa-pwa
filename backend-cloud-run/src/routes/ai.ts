@@ -573,7 +573,7 @@ aiRouter.post('/parse-task', requireFirebaseAuth, async (req: AuthenticatedReque
 
   const prompt = `Você é o Assistente Executivo Inteligente da Agenda Corporativa Pernambucanas (Português do Brasil).
 Extraia da entrada abaixo um JSON puro (sem markdown) com exatamente estas chaves:
-{"titulo":string,"descricao":string,"prazo":"YYYY-MM-DDTHH:mm"|null,"gerarPush":boolean,"quandoNotificar":"no_horario"|"1h_antes"|"atraso_30m","prioridade":"baixa"|"media"|"alta","perene":boolean,"recorrencia":{"freq":"none"|"daily"|"weekdays"|"weekly"|"monthly","daysOfWeek"?:number[],"dayOfMonth"?:number}|null,"destino":"CI's"|"GGL"|"LOJA"|"Eu","icone":string,"forceRead":boolean}
+{"titulo":string,"descricao":string,"prazo":"YYYY-MM-DDTHH:mm"|null,"gerarPush":boolean,"quandoNotificar":"no_horario"|"1h_antes"|"atraso_30m","alertMode":"push"|"alarm","prioridade":"baixa"|"media"|"alta","perene":boolean,"recorrencia":{"freq":"none"|"daily"|"weekdays"|"weekly"|"monthly","daysOfWeek"?:number[],"dayOfMonth"?:number}|null,"destino":"CI's"|"GGL"|"LOJA"|"Eu","icone":string,"forceRead":boolean}
 
 Referência atual do dispositivo: ${referenceLocal} (fuso ${ref.offsetStr})
 Aba atual do usuário: "${defaultDestino}"
@@ -583,7 +583,8 @@ Regras:
 - titulo: curto e profissional (3 a 7 palavras, máx 50 chars). NUNCA copie comandos ("me lembre", "agende"), datas ("hoje", "amanhã", "toda segunda") ou horários. Ex: "Levar carro na oficina" ou "Reunião de metas".
 - descricao: contexto útil limpo em PT-BR (detalhes, nomes, horário e observação de lembrete pedido).
 - prazo: data e horário REAL do evento em "YYYY-MM-DDTHH:mm" (NUNCA o horário do lembrete!). Ex: "lembrar às 10h que tenho médico às 11h" -> prazo "...T11:00". Sem data/hora -> null.
-- gerarPush: true se pedir "me lembre", "me avise", "notificar", "alerta", "antecedência", "avisar o grupo" ou horário de lembrete; senão false.
+- gerarPush: true se pedir "me lembre", "me avise", "me ligue", "alarme", "despertador", "notificar", "alerta", "antecedência", "avisar o grupo" ou horário de lembrete; senão false.
+- alertMode: "alarm" se pedir "me ligue", "ligação", "toque alarme", "alarme", "despertador", "chamada" ou "tocar alto" (para tarefas pessoais/Eu); senão "push".
 - quandoNotificar: "1h_antes" se pedir "1h antes", "uma hora antes", "uma hora de antecedência" ou lembrar 1h+ antes do evento; "atraso_30m" se pedir aviso de atraso; senão "no_horario".
 - prioridade: "alta" (urgente/alta), "baixa" ou "media" (padrão).
 - recorrencia: se o usuário pedir repetição ("todos os dias"/"diariamente" -> {"freq":"daily"}; "segunda a sexta"/"dias úteis" -> {"freq":"weekdays"}; "toda segunda"/"segunda e quarta" -> {"freq":"weekly","daysOfWeek":[1,3]} com 0=Dom..6=Sáb; "todo dia 5"/"mensalmente" -> {"freq":"monthly","dayOfMonth":5}); caso contrário null.
@@ -618,8 +619,14 @@ Regras:
         /\b(1|uma|\d+)\s*(h|hora|horas)\s*(antes|de\s+antecedencia)\b/.test(normInput) ||
         normInput.includes('1h antes') ||
         normInput.includes('antecedencia');
+      const explicitAlarm =
+        /\b(me\s+ligue|me\s+liga|ligue\s+para\s+mim|ligue\s+pra\s+mim|ligacao|telefon[ae]|toque\s+(um\s+)?alarme|com\s+alarme|alarme|despertador|tocar\s+alto|chamada)\b/.test(
+          normInput
+        );
 
-      const gerarPush = Boolean(parsed.gerarPush || explicitAntecedencia);
+      const gerarPush = Boolean(parsed.gerarPush || explicitAntecedencia || explicitAlarm);
+      const alertMode: 'push' | 'alarm' =
+        parsed.alertMode === 'alarm' || explicitAlarm ? 'alarm' : 'push';
       let quandoNotificar: 'no_horario' | '1h_antes' | 'atraso_30m' =
         parsed.quandoNotificar === '1h_antes' || parsed.quandoNotificar === 'atraso_30m'
           ? parsed.quandoNotificar
@@ -698,6 +705,7 @@ Regras:
           suggestedIcon: icone,
           forceRead,
           notifyEnabled: gerarPush,
+          alertMode: targetTab === 'individual' ? alertMode : 'push',
           reminderOffsetsMin: mapQuandoToOffsets(gerarPush, quandoNotificar),
         },
       });

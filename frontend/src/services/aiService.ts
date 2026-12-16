@@ -56,7 +56,12 @@ function localParseTaskFallback(text: string): AiParsedTask {
     /\b(1|uma)\s*(h|hora)\s*antes\b/.test(n) || n.includes('1h antes');
   const wantsOnTime = n.includes('no horario') || n.includes('na hora');
   const wantsOverdue = n.includes('atraso') || n.includes('30 min');
+  const wantsAlarm =
+    /\b(me\s+ligue|me\s+liga|ligue\s+para\s+mim|ligue\s+pra\s+mim|liga[çc][ãa]o|telefon[ae]|toque\s+(um\s+)?alarme|com\s+alarme|alarme|despertador|tocar\s+alto|chamada)\b/.test(
+      n
+    );
   const notifyEnabled =
+    wantsAlarm ||
     wantsOneHourBefore ||
     wantsOnTime ||
     wantsOverdue ||
@@ -81,6 +86,8 @@ function localParseTaskFallback(text: string): AiParsedTask {
   let cleaned = text
     .replace(/\b(e\s+)?(quero\s+que\s+(voc[êe]\s+)?)?(me\s+)?(envie|enviar|mande|mandar|gere|gerar|dispare|disparar|notifique|avise)\s+(para\s+mim\s+|pra\s+mim\s+)?(uma?\s+)?(notifica[çc][ãa]o|alerta|lembrete|push).*$/gi, ' ')
     .replace(/\b(agende|agendar|crie|criar|cadastre|cadastrar|marque|marcar|coloque|colocar|anote|anotar)(\s+para\s+mim|\s+pra\s+mim|\s+na\s+agenda)?(\s+que)?\b/gi, ' ')
+    .replace(/\b(me\s+)?(ligue|liga|chame|chama)(\s+para\s+mim|\s+pra\s+mim)?(\s+de|\s+para|\s+que)?\b/gi, ' ')
+    .replace(/\b(com\s+|toque\s+um?\s+|ative\s+o?\s+)?(alarme|despertador|liga[çc][ãa]o)\b/gi, ' ')
     .replace(/\b(me\s+)?(lembre|lembra|avise|avisa|notifique|notifica)(\s+de)?(\s+que)?\b/gi, ' ')
     .replace(/\b(uma|1)\s*(h|hora)\s*antes\b/gi, ' ')
     .replace(/\b(no\s+hor[áa]rio|na\s+hora)\b/gi, ' ')
@@ -107,6 +114,7 @@ function localParseTaskFallback(text: string): AiParsedTask {
     suggestedIcon,
     forceRead: n.includes('ciente') || n.includes('leitura obrigatoria'),
     notifyEnabled,
+    alertMode: wantsAlarm && !isGroup ? 'alarm' : 'push',
     reminderOffsetsMin,
   };
 }

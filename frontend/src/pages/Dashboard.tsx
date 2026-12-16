@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   doc,
@@ -58,6 +58,11 @@ import {
   toCycleKey,
 } from '../utils/recurrence';
 import { useAuth } from '../contexts/AuthContext';
+import {
+  ActiveAlarmCall,
+  IncomingCallAlarmOverlay,
+} from '../components/IncomingCallAlarmOverlay';
+import { unlockAlarmAudio } from '../utils/alarmSound';
 import { useAdminMode } from '../contexts/AdminModeContext';
 import { TaskRow } from '../components/TaskRow';
 import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
@@ -264,6 +269,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
     id: string;
     source: TaskTab;
   } | null>(null);
+  const [activeAlarmCall, setActiveAlarmCall] = useState<ActiveAlarmCall | null>(null);
+  const firedAlarmsRef = useRef<Set<string>>(new Set());
   const [activeAttachment, setActiveAttachment] = useState<AttachmentMeta | null>(null);
 
   const [formOpen, setFormOpen] = useState<boolean>(false);
@@ -549,6 +556,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             ? d.completedCycles.filter((c: unknown): c is string => typeof c === 'string')
             : [],
           notifyEnabled: Boolean(d.notifyEnabled),
+          alertMode: d.alertMode === 'alarm' || d.alertMode === 'call' ? d.alertMode : 'push',
           sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : null,
           reminders: Array.isArray(d.reminders)
             ? d.reminders.map((r: any) => (r?.toDate ? r.toDate() : new Date(r)))
@@ -715,6 +723,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         recurrence: it.recurrence || null,
         completedCycles,
         notifyEnabled: Boolean(it.notifyEnabled),
+        alertMode: it.alertMode || 'push',
         sortOrder: it.sortOrder ?? null,
         readAt: null,
         completedAt: it.completedAt || null,
@@ -945,12 +954,127 @@ export const Dashboard: React.FC<DashboardProps> = ({
     updateAppBadge(total);
   }, [ciDayPendingCount, groupDayPendingCount, storeDayPendingCount, individualDayPendingCount]);
 
-  // Deep-link: ao tocar em uma notificação Push (?task=ID&tab=ci|group|store), abre direto a tarefa
+  // Desbloqueia AudioContext no primeiro toque do usuário para permitir toque sonoro do Alarme
+  useEffect(() => {
+    const unlock = () => unlockAlarmAudio();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  // Adiar alarme individual (+10 min): atualiza prazo e lembrete no Firestore para novo disparo
+  const handleSnoozeAlarmTask = async (task: DisplayTask, minutes = 10) => {
+    if (!profile?.uid || task.source !== 'individual') return;
+    const nextDue = new Date(Date.now() + minutes * 60 * 1000);
+    const nextTs = Timestamp.fromDate(nextDue);
+    try {
+      await updateDoc(doc(db, 'users', profile.uid, 'individual_tasks', task.id), {
+        dueDate: nextTs,
+        customDueDate: null,
+        reminders: [nextTs],
+        notifyEnabled: true,
+        alertMode: 'alarm',
+        status: 'pending',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      console.error('[Snooze Alarm Error]:', err);
+    }
+  };
+
+  // Monitor de Alarme / Chamada em primeiro plano (aba Eu): dispara no segundo exato sem duplicar
+  useEffect(() => {
+    const checkDueAlarms = () => {
+      const nowMs = Date.now();
+      const todayDate = new Date(nowMs);
+      const todayKey = toCycleKey(todayDate);
+
+      for (const task of mergedIndividualTasks) {
+        if (task.isPerennial) continue;
+        if (!task.notifyEnabled) continue;
+        if (task.alertMode !== 'alarm' && task.alertMode !== 'call') continue;
+
+        const recurring = isRecurringTask(task.recurrence);
+        if (recurring && task.recurrence) {
+          if (!doesRecurrenceMatchDate(task.baseDueDate, task.recurrence, todayDate)) continue;
+          if ((task.completedCycles || []).includes(todayKey)) continue;
+        } else if (task.status === 'done') {
+          continue;
+        }
+
+        const baseMs = task.baseDueDate.getTime();
+        const todayDueMs = recurring
+          ? projectTimeToDate(task.baseDueDate, todayDate).getTime()
+          : task.effectiveDueDate.getTime();
+
+        const triggerTimes: number[] =
+          task.reminders && task.reminders.length > 0
+            ? task.reminders.map((r) =>
+                recurring ? todayDueMs + (r.getTime() - baseMs) : r.getTime()
+              )
+            : [todayDueMs];
+
+        for (const trgMs of triggerTimes) {
+          if (nowMs >= trgMs && nowMs - trgMs <= 90_000) {
+            const bucket = Math.floor(trgMs / 60_000);
+            const dedupeKey = `alarm_${task.id}_${bucket}`;
+            if (
+              firedAlarmsRef.current.has(dedupeKey) ||
+              sessionStorage.getItem(dedupeKey) === '1'
+            ) {
+              continue;
+            }
+            firedAlarmsRef.current.add(dedupeKey);
+            try {
+              sessionStorage.setItem(dedupeKey, '1');
+            } catch {
+              // ignora quota
+            }
+            setActiveAlarmCall({ task });
+            return;
+          }
+        }
+      }
+    };
+
+    checkDueAlarms();
+    const id = window.setInterval(checkDueAlarms, 15_000);
+    return () => window.clearInterval(id);
+  }, [mergedIndividualTasks]);
+
+  // Escuta mensagens do Service Worker quando um Push de Alarme chega com o app aberto
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (!msg || msg.type !== 'INCOMING_ALARM_CALL') return;
+      const taskId = String(msg.taskId || '');
+      const found = mergedIndividualTasks.find((t) => t.id === taskId);
+      if (found) {
+        if (typeof msg.snoozeMinutes === 'number' && msg.snoozeMinutes > 0) {
+          void handleSnoozeAlarmTask(found, msg.snoozeMinutes);
+          return;
+        }
+        setActiveTab('individual');
+        setActiveAlarmCall({ task: found, autoAnswer: Boolean(msg.autoAnswer) });
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+  }, [mergedIndividualTasks, profile?.uid]);
+
+  // Deep-link: ao tocar em uma notificação Push (?task=ID&tab=ci|group|store|individual&alarm=1)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const taskId = params.get('task');
     const tabParam = params.get('tab') as TaskTab | null;
+    const isAlarmParam = params.get('alarm') === '1';
+    const autoAnswerParam = params.get('autoAnswer') === '1';
+    const snoozeParam = Number(params.get('snooze') || 0);
     if (!taskId) return;
 
     const allPools: Array<{ tab: TaskTab; items: DisplayTask[] }> = [
@@ -960,9 +1084,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
       { tab: 'individual', items: mergedIndividualTasks },
     ];
     for (const pool of allPools) {
-      if (pool.items.some((t) => t.id === taskId)) {
+      const matched = pool.items.find((t) => t.id === taskId);
+      if (matched) {
         setActiveTab(tabParam || pool.tab);
-        setSelectedTaskId({ id: taskId, source: pool.tab });
+        if (snoozeParam > 0 && pool.tab === 'individual') {
+          void handleSnoozeAlarmTask(matched, snoozeParam);
+        } else if (isAlarmParam && pool.tab === 'individual') {
+          setActiveAlarmCall({ task: matched, autoAnswer: autoAnswerParam });
+        } else {
+          setSelectedTaskId({ id: taskId, source: pool.tab });
+        }
         window.history.replaceState({}, '', window.location.pathname);
         break;
       }
@@ -1373,6 +1504,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         isPerennial: Boolean(draft.isPerennial),
         recurrence: serializedRecurrence,
         notifyEnabled: Boolean(draft.notifyEnabled),
+        alertMode: draft.notifyEnabled ? draft.alertMode || 'push' : 'push',
         reminders: reminderTimestamps,
         attachments: draft.attachments,
         sortOrder: null,
@@ -1391,6 +1523,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         isPerennial: Boolean(draft.isPerennial),
         recurrence: serializedRecurrence,
         notifyEnabled: Boolean(draft.notifyEnabled),
+        alertMode: draft.notifyEnabled ? draft.alertMode || 'push' : 'push',
         reminders: reminderTimestamps,
         attachments: draft.attachments,
         createdAt: serverTimestamp(),
@@ -1517,6 +1650,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       isPerennial: resolvedIsPerennial,
       recurrence: parsedRecurrence,
       notifyEnabled: wantsNotify,
+      alertMode: tab === 'individual' && parsed.alertMode === 'alarm' ? 'alarm' : 'push',
       reminderOffsetsMin: offsets,
       attachments: [],
     });
@@ -2084,6 +2218,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <AttachmentViewer
         attachment={activeAttachment}
         onClose={() => setActiveAttachment(null)}
+      />
+
+      {/* Tela Cheia de Alarme / Chamada Recebida (estilo Toki — aba Eu) */}
+      <IncomingCallAlarmOverlay
+        alarm={activeAlarmCall}
+        onDismiss={() => setActiveAlarmCall(null)}
+        onSnooze={handleSnoozeAlarmTask}
+        onComplete={handleToggleDone}
+        onOpenTask={(t) => {
+          setActiveTab(t.source);
+          setSelectedTaskId({ id: t.id, source: t.source });
+        }}
       />
     </div>
   );

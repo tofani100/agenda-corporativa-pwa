@@ -2,6 +2,7 @@ export type UserRole = 'master' | 'admin' | 'user';
 export type TaskPriority = 'alta' | 'media' | 'baixa';
 export type TaskStatus = 'pending' | 'done' | 'rescheduled';
 export type TaskTab = 'ci' | 'group' | 'store' | 'individual';
+export type AlertMode = 'push' | 'alarm' | 'call';
 export type RecurrenceFreq = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
 
 export interface TaskRecurrence {
@@ -126,6 +127,7 @@ export interface SharedTask {
   forceRead: boolean;
   isPerennial?: boolean;
   notifyEnabled?: boolean;
+  alertMode?: AlertMode;
   sortOrder?: number | null;
   recurrence?: TaskRecurrence | null;
   assignees?: TaskAssignee[];
@@ -175,6 +177,7 @@ export interface IndividualTask {
   status: TaskStatus;
   isPerennial?: boolean;
   notifyEnabled?: boolean;
+  alertMode?: AlertMode;
   sortOrder?: number | null;
   recurrence?: TaskRecurrence | null;
   completedCycles?: string[];
@@ -201,6 +204,7 @@ export interface DisplayTask {
   forceRead: boolean;
   isPerennial?: boolean;
   notifyEnabled?: boolean;
+  alertMode?: AlertMode;
   sortOrder?: number | null;
   recurrence?: TaskRecurrence | null;
   completedCycles?: string[];
@@ -243,6 +247,7 @@ export interface AiParsedTask {
   suggestedIcon: string;
   forceRead?: boolean;
   notifyEnabled?: boolean;
+  alertMode?: AlertMode;
   reminderOffsetsMin?: number[];
 }
 

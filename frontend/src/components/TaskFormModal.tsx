@@ -10,8 +10,10 @@ import {
   AlertCircle,
   Repeat,
   UserCheck,
+  PhoneCall,
 } from 'lucide-react';
 import {
+  AlertMode,
   AttachmentMeta,
   DisplayTask,
   RecurrenceFreq,
@@ -39,6 +41,7 @@ export interface TaskFormDraft {
   recurrence?: TaskRecurrence | null;
   assignees?: TaskAssignee[];
   notifyEnabled?: boolean;
+  alertMode?: AlertMode;
   reminderOffsetsMin: number[];
   attachments: AttachmentMeta[];
 }
@@ -88,6 +91,7 @@ export function displayTaskToDraft(task: DisplayTask): TaskFormDraft {
     recurrence: task.recurrence || null,
     assignees: task.assignees || [],
     notifyEnabled: Boolean(task.notifyEnabled),
+    alertMode: task.alertMode || 'push',
     reminderOffsetsMin: uniqueOffsets.length > 0 ? uniqueOffsets : task.notifyEnabled ? [0] : [],
     attachments: task.attachments || [],
   };
@@ -130,6 +134,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
   const [storeMembers, setStoreMembers] = useState<TaskAssignee[]>([]);
   const [loadingMembers, setLoadingMembers] = useState<boolean>(false);
   const [notifyEnabled, setNotifyEnabled] = useState<boolean>(false);
+  const [alertMode, setAlertMode] = useState<AlertMode>('push');
   const [reminderOffsets, setReminderOffsets] = useState<number[]>([]);
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
 
@@ -172,6 +177,12 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
       setAssignees(Array.isArray(initialDraft.assignees) ? initialDraft.assignees : []);
       const initialNotify = Boolean(initialDraft.notifyEnabled);
       setNotifyEnabled(initialNotify);
+      setAlertMode(
+        allowedTab === 'individual' &&
+          (initialDraft.alertMode === 'alarm' || initialDraft.alertMode === 'call')
+          ? initialDraft.alertMode
+          : 'push'
+      );
       setReminderOffsets(
         initialNotify
           ? initialDraft.reminderOffsetsMin && initialDraft.reminderOffsetsMin.length > 0
@@ -331,6 +342,7 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
         recurrence: recurrencePayload,
         assignees: targetTab === 'store' && canAssignStoreMembers ? assignees : [],
         notifyEnabled,
+        alertMode: targetTab === 'individual' && notifyEnabled ? alertMode : 'push',
         reminderOffsetsMin:
           notifyEnabled && !isPerennial
             ? reminderOffsets.length > 0
@@ -836,33 +848,75 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
           </div>
 
           {notifyEnabled && !isPerennial && (
-            <div className="pt-2 border-t border-blue-200/70">
-              <span className="block text-[11px] font-bold text-slate-700 mb-1.5">
-                Quando notificar:
-              </span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {[
-                  { offset: 0, label: 'No horário' },
-                  { offset: -60, label: '1h antes' },
-                  { offset: 30, label: 'Atraso +30m' },
-                ].map((item) => {
-                  const active = reminderOffsets.includes(item.offset);
-                  return (
+            <div className="pt-2 border-t border-blue-200/70 space-y-2.5">
+              <div>
+                <span className="block text-[11px] font-bold text-slate-700 mb-1.5">
+                  Quando notificar:
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { offset: 0, label: 'No horário' },
+                    { offset: -60, label: '1h antes' },
+                    { offset: 30, label: 'Atraso +30m' },
+                  ].map((item) => {
+                    const active = reminderOffsets.includes(item.offset);
+                    return (
+                      <button
+                        key={item.offset}
+                        type="button"
+                        onClick={() => toggleReminderOffset(item.offset)}
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#003399] text-white border-[#003399] shadow-2xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:border-blue-300'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {targetTab === 'individual' && (
+                <div className="pt-2 border-t border-blue-200/70">
+                  <span className="block text-[11px] font-bold text-slate-700 mb-1.5">
+                    Tipo de alerta (Minha Agenda):
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
                     <button
-                      key={item.offset}
                       type="button"
-                      onClick={() => toggleReminderOffset(item.offset)}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
-                        active
+                      onClick={() => setAlertMode('push')}
+                      className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+                        alertMode === 'push'
                           ? 'bg-[#003399] text-white border-[#003399] shadow-2xs'
                           : 'bg-white text-slate-700 border-slate-300 hover:border-blue-300'
                       }`}
                     >
-                      {item.label}
+                      <BellRing className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Notificação</span>
                     </button>
-                  );
-                })}
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => setAlertMode('alarm')}
+                      className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+                        alertMode === 'alarm' || alertMode === 'call'
+                          ? 'bg-[#FFCC00] text-[#003399] border-[#EAB308] shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:border-amber-300'
+                      }`}
+                    >
+                      <PhoneCall className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Alarme / Chamada</span>
+                    </button>
+                  </div>
+                  {(alertMode === 'alarm' || alertMode === 'call') && (
+                    <p className="text-[11px] text-[#003399] font-medium leading-tight mt-1.5">
+                      Tela cheia estilo chamada recebida com toque sonoro, vibração longa e leitura
+                      por voz ao atender.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

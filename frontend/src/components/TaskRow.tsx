@@ -12,6 +12,7 @@ import {
   ChevronUp,
   ChevronDown,
   GripVertical,
+  PhoneCall,
 } from 'lucide-react';
 import { DisplayTask } from '../types';
 import { DynamicTaskIcon } from '../utils/lucideIconMap';
@@ -227,8 +228,19 @@ export const TaskRow: React.FC<TaskRowProps> = ({
         </div>
       )}
 
-      {/* 5. [Indicador de Status / Perene / Atrasada / Ciência] */}
+      {/* 5. [Indicador de Status / Perene / Atrasada / Ciência / Alarme] */}
       <div className="flex items-center gap-1 shrink-0">
+        {task.source === 'individual' &&
+          task.notifyEnabled &&
+          (task.alertMode === 'alarm' || task.alertMode === 'call') &&
+          !isDone && (
+            <span
+              title="Alarme / Chamada ativo"
+              className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#FFCC00] text-[#003399] shadow-2xs"
+            >
+              <PhoneCall className="w-3 h-3" aria-hidden="true" />
+            </span>
+          )}
         {isPerennial && (
           <span
             title="Informação perene (fixa por tempo indeterminado)"
