@@ -11,6 +11,9 @@ import {
   CheckCircle2,
   LogOut,
   Building2,
+  ChevronDown,
+  ChevronUp,
+  Mail,
 } from 'lucide-react';
 import { db } from '../services/firebase';
 import { CorporateGroup, JOB_TITLE_OPTIONS, JobTitle, StoreUnit } from '../types';
@@ -31,6 +34,7 @@ export const Login: React.FC = () => {
     clearUnauthorizedMessage,
   } = useAuth();
 
+  const [showEmailOptions, setShowEmailOptions] = useState<boolean>(false);
   const [isFirstAccess, setIsFirstAccess] = useState<boolean>(false);
   const [fullName, setFullName] = useState<string>('');
   const [email, setEmail] = useState<string>('');
@@ -556,168 +560,205 @@ export const Login: React.FC = () => {
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F6F9]">
+            {/* Destaque Principal: Acesso com Google */}
+            <div className="space-y-3">
+              <div className="text-center space-y-1">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[10px] font-extrabold uppercase tracking-wide text-[#003399]">
+                  Acesso Recomendado
+                </span>
+                <h2 className="text-base font-extrabold text-slate-900">
+                  Entre com sua conta Google
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Mais rápido, seguro e sem precisar decorar senha.
+                </p>
+              </div>
+
               <button
                 type="button"
-                onClick={() => setIsFirstAccess(false)}
-                className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  !isFirstAccess
-                    ? 'bg-[#003399] text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                disabled={submitting}
+                onClick={() => handleSocialLogin('google')}
+                className="w-full py-3.5 px-4 rounded-xl bg-[#003399] hover:bg-[#0044CC] text-white font-extrabold text-sm flex items-center justify-center gap-3 shadow-md transition cursor-pointer disabled:opacity-60"
               >
-                Entrar
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsFirstAccess(true)}
-                className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  isFirstAccess
-                    ? 'bg-[#003399] text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Primeiro Acesso
+                <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shrink-0 shadow-2xs">
+                  {submitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#003399]" aria-hidden="true" />
+                  ) : (
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                      />
+                    </svg>
+                  )}
+                </span>
+                <span>Entrar com Google</span>
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-3.5">
-              {isFirstAccess && (
-                <div>
-                  <label
-                    htmlFor="fullname"
-                    className="block text-xs font-bold text-slate-700 mb-1"
-                  >
-                    Nome completo
-                  </label>
-                  <input
-                    type="text"
-                    id="fullname"
-                    name="fullname"
-                    autoComplete="name"
-                    required
-                    enterKeyHint="next"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Ex: Ana Paula Souza"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
-                  />
-                </div>
-              )}
+            {/* Menu Colapsável: Demais opções (E-mail e Senha / Primeiro Acesso) */}
+            <div className="pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setShowEmailOptions((v) => !v)}
+                aria-expanded={showEmailOptions}
+                className="w-full py-2.5 px-3 rounded-xl bg-[#F4F6F9] hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs flex items-center justify-between gap-2 transition cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-[#003399]" aria-hidden="true" />
+                  <span>Outras opções de acesso (E-mail e Senha)</span>
+                </span>
+                {showEmailOptions ? (
+                  <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+                )}
+              </button>
 
-              <div>
-                <label htmlFor="email" className="block text-xs font-bold text-slate-700 mb-1">
-                  Seu e-mail (pessoal ou corporativo)
-                </label>
-                <input
-                  type="email"
-                  id="email"
-                  name="email"
-                  autoComplete="username"
-                  spellCheck={false}
-                  required
-                  enterKeyHint="next"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="nome.sobrenome@gmail.com"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label htmlFor="password" className="text-xs font-bold text-slate-700">
-                    {isFirstAccess ? 'Criar senha de acesso' : 'Senha'}
-                  </label>
-                  {!isFirstAccess && (
+              {showEmailOptions && (
+                <div className="mt-3.5 space-y-4">
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F6F9]">
                     <button
                       type="button"
-                      onClick={handleForgotPassword}
-                      className="text-[11px] font-semibold text-[#0044CC] hover:underline cursor-pointer"
+                      onClick={() => setIsFirstAccess(false)}
+                      className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        !isFirstAccess
+                          ? 'bg-[#003399] text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
                     >
-                      Esqueci minha senha
+                      Entrar
                     </button>
-                  )}
-                </div>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    id="password"
-                    name="password"
-                    autoComplete={isFirstAccess ? 'new-password' : 'current-password'}
-                    required
-                    minLength={6}
-                    enterKeyHint="done"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((s) => !s)}
-                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800 cursor-pointer"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="w-4 h-4" aria-hidden="true" />
-                    ) : (
-                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={() => setIsFirstAccess(true)}
+                      className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        isFirstAccess
+                          ? 'bg-[#003399] text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Primeiro Acesso
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSubmit} className="space-y-3.5">
+                    {isFirstAccess && (
+                      <div>
+                        <label
+                          htmlFor="fullname"
+                          className="block text-xs font-bold text-slate-700 mb-1"
+                        >
+                          Nome completo
+                        </label>
+                        <input
+                          type="text"
+                          id="fullname"
+                          name="fullname"
+                          autoComplete="name"
+                          required
+                          enterKeyHint="next"
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder="Ex: Ana Paula Souza"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
+                        />
+                      </div>
                     )}
-                  </button>
+
+                    <div>
+                      <label htmlFor="email" className="block text-xs font-bold text-slate-700 mb-1">
+                        Seu e-mail (pessoal ou corporativo)
+                      </label>
+                      <input
+                        type="email"
+                        id="email"
+                        name="email"
+                        autoComplete="username"
+                        spellCheck={false}
+                        required
+                        enterKeyHint="next"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="nome.sobrenome@gmail.com"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label htmlFor="password" className="text-xs font-bold text-slate-700">
+                          {isFirstAccess ? 'Criar senha de acesso' : 'Senha'}
+                        </label>
+                        {!isFirstAccess && (
+                          <button
+                            type="button"
+                            onClick={handleForgotPassword}
+                            className="text-[11px] font-semibold text-[#0044CC] hover:underline cursor-pointer"
+                          >
+                            Esqueci minha senha
+                          </button>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          id="password"
+                          name="password"
+                          autoComplete={isFirstAccess ? 'new-password' : 'current-password'}
+                          required
+                          minLength={6}
+                          enterKeyHint="done"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#0044CC]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((s) => !s)}
+                          aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800 cursor-pointer"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="w-4 h-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="w-4 h-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full py-3 px-4 rounded-xl bg-[#003399] hover:bg-[#0044CC] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-60"
+                    >
+                      {submitting ? (
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Lock className="w-4 h-4 text-[#FFCC00]" aria-hidden="true" />
+                      )}
+                      <span>
+                        {isFirstAccess ? 'Solicitar / Ativar Acesso' : 'Entrar na Agenda'}
+                      </span>
+                    </button>
+                  </form>
                 </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full py-3 px-4 rounded-xl bg-[#003399] hover:bg-[#0044CC] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-60"
-              >
-                {submitting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Lock className="w-4 h-4 text-[#FFCC00]" aria-hidden="true" />
-                )}
-                <span>
-                  {isFirstAccess ? 'Solicitar / Ativar Acesso' : 'Entrar na Agenda'}
-                </span>
-              </button>
-            </form>
-
-            <div className="relative flex py-1 items-center">
-              <div className="grow border-t border-slate-200" />
-              <span className="shrink mx-3 text-[11px] font-semibold uppercase text-slate-400">
-                ou acesse com
-              </span>
-              <div className="grow border-t border-slate-200" />
+              )}
             </div>
-
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => handleSocialLogin('google')}
-              className="w-full py-2.5 px-3 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-                />
-              </svg>
-              <span>Entrar com Google</span>
-            </button>
           </div>
         </main>
       )}
