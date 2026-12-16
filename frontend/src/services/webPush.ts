@@ -259,6 +259,27 @@ export async function syncExistingWebPushSubscription(uid: string): Promise<bool
 }
 
 /**
+ * Avisa o Cloud Run (fire-and-forget) para atualizar o cache de agendamentos imediatamente
+ * quando uma tarefa com Push/Alarme é criada, editada, adiada ou confirmada.
+ */
+export async function notifyScheduleChanged(refreshUsers = false): Promise<void> {
+  try {
+    const idToken = await auth.currentUser?.getIdToken();
+    if (!idToken || !CLOUD_RUN_BASE) return;
+    await fetch(`${CLOUD_RUN_BASE}/api/notifications/sync-schedule`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ refreshUsers }),
+    });
+  } catch {
+    // silencioso
+  }
+}
+
+/**
  * Envia uma notificação Web Push real de teste para o próprio dispositivo atual.
  */
 export async function sendSelfTestWebPush(uid: string): Promise<{ ok: boolean; message: string }> {

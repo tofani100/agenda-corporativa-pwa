@@ -32,6 +32,7 @@ import { db } from '../services/firebase';
 import {
   dispatchWebPushToScope,
   getWebPushStatus,
+  notifyScheduleChanged,
   updateAppBadge,
   WebPushStatus,
 } from '../services/webPush';
@@ -971,7 +972,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
     updateDoc(doc(db, 'users', profile.uid, 'individual_tasks', task.id), {
       alarmAckAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    }).catch(() => {});
+    })
+      .then(() => notifyScheduleChanged())
+      .catch(() => {});
   };
 
   // Adiar alarme individual (+10 min): atualiza prazo e lembrete no Firestore para novo disparo
@@ -990,6 +993,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         status: 'pending',
         updatedAt: serverTimestamp(),
       });
+      void notifyScheduleChanged();
     } catch (err) {
       console.error('[Snooze Alarm Error]:', err);
     }
@@ -1376,6 +1380,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           }).catch(() => {});
         }
       }
+      if (draft.notifyEnabled) void notifyScheduleChanged();
       return;
     }
 
@@ -1429,6 +1434,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           }).catch(() => {});
         }
       }
+      if (draft.notifyEnabled) void notifyScheduleChanged();
       return;
     }
 
@@ -1501,6 +1507,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           }).catch(() => {});
         }
       }
+      if (draft.notifyEnabled) void notifyScheduleChanged();
       return;
     }
 
@@ -1542,6 +1549,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
         updatedAt: serverTimestamp(),
       });
       setActiveTab('individual');
+    }
+    if (draft.notifyEnabled) {
+      void notifyScheduleChanged();
     }
   };
 

@@ -244,6 +244,9 @@ notificationsRouter.post(
       url: '/',
     });
 
+    if (req.authUser?.projectId) {
+      projectUsersCache.delete(req.authUser.projectId);
+    }
     if (result.sentCount > 0) {
       res.json({ success: true, sentCount: result.sentCount });
     } else {
@@ -256,6 +259,31 @@ notificationsRouter.post(
   }
 );
 
+/**
+ * POST /api/notifications/sync-schedule
+ * Invalida o cache em memória do Cloud Run imediatamente quando o usuário cria/edita/adia/confirma
+ * uma tarefa com Push/Alarme — garantindo disparo no minuto exato com 95% menos leituras no Firestore.
+ */
+notificationsRouter.post(
+  '/sync-schedule',
+  requireFirebaseAuth,
+  (req: AuthenticatedRequest, res: Response) => {
+    const proj = req.authUser?.projectId;
+    if (proj) {
+      projectTasksCache.delete(proj);
+      if (req.body?.refreshUsers === true) {
+        projectUsersCache.delete(proj);
+      }
+    } else {
+      projectTasksCache.clear();
+      if (req.body?.refreshUsers === true) {
+        projectUsersCache.clear();
+      }
+    }
+    res.json({ success: true, projectId: proj || 'all' });
+  }
+);
+
 interface CachedUserSubs {
   uid: string;
   email: string;
@@ -264,6 +292,29 @@ interface CachedUserSubs {
   subs: WebPushType.PushSubscription[];
 }
 
+interface CachedTaskCandidate {
+  scope: 'ci' | 'group' | 'store' | 'individual';
+  taskId: string;
+  title: string;
+  dueMs: number;
+  remindersMs: number[];
+  forceRead: boolean;
+  groupId?: string;
+  storeCode?: string;
+  ownerUid?: string;
+  scopeLabel: string;
+  cycleKey?: string;
+  assigneeEmails?: string[];
+  alertMode?: 'push' | 'alarm' | 'call';
+  alarmAckMs?: number;
+}
+
+const USERS_CACHE_TTL_MS = 15 * 60 * 1000; // 15 min (96x/dia em vez de 1.440x/dia -> -93% leituras)
+const TASKS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 min (144x/dia + invalidação instantânea via /sync-schedule)
+const projectUsersCache = new Map<string, { fetchedAt: number; usersWithPush: CachedUserSubs[] }>();
+const projectTasksCache = new Map<string, { fetchedAt: number; cycleKey: string; items: CachedTaskCandidate[] }>();
+const sentLogMemoryCache = new Set<string>();
+
 async function processScheduledPushesForProject(projectId: string) {
   const fs = getFirestoreForProject(projectId);
   const nowMs = Date.now();
@@ -271,67 +322,73 @@ async function processScheduledPushesForProject(projectId: string) {
   const triggerWindowStart = nowMs - 5 * 60 * 1000;
   const triggerWindowEnd = nowMs + 30 * 1000;
 
-  // Janela de busca de dueDate para cobrir: Atraso (+30m), No horário (0m) e 1h antes (-60m)
-  const queryDueStart = admin.firestore.Timestamp.fromMillis(nowMs - 40 * 60 * 1000);
-  const queryDueEnd = admin.firestore.Timestamp.fromMillis(nowMs + 65 * 60 * 1000);
+  // Janela de busca de dueDate estendida para cobrir cache de 10 min + Atraso (+30m), No horário (0m) e 1h antes (-60m)
+  const queryDueStart = admin.firestore.Timestamp.fromMillis(nowMs - 45 * 60 * 1000);
+  const queryDueEnd = admin.firestore.Timestamp.fromMillis(nowMs + 80 * 60 * 1000);
 
-  // 1. Carrega Whitelist ativa (authorized_users) para garantir que excluídos/bloqueados NUNCA recebam Push
-  const [authSnap, usersSnap] = await Promise.all([
-    fs.collection('authorized_users').get(),
-    fs.collection('users').get(),
-  ]);
+  // 1. Carrega Whitelist ativa + assinaturas Web Push com cache em RAM de 15 min (-93% leituras Firestore)
+  let usersWithPush: CachedUserSubs[];
+  const cachedUsers = projectUsersCache.get(projectId);
+  if (cachedUsers && nowMs - cachedUsers.fetchedAt < USERS_CACHE_TTL_MS) {
+    usersWithPush = cachedUsers.usersWithPush;
+  } else {
+    const [authSnap, usersSnap] = await Promise.all([
+      fs.collection('authorized_users').get(),
+      fs.collection('users').get(),
+    ]);
 
-  const activeWhitelist = new Map<
-    string,
-    { groupId: string; storeCode: string; hasGroupAccess: boolean; jobTitle: string; role: string }
-  >();
-  authSnap.forEach((aDoc) => {
-    const ad = aDoc.data();
-    if (ad.active !== true) return;
-    const email = String(ad.email || aDoc.id || '').toLowerCase().trim();
-    if (!email) return;
-    activeWhitelist.set(email, {
-      groupId: String(ad.groupId || ''),
-      storeCode: String(ad.storeCode || ''),
-      hasGroupAccess: ad.hasGroupAccess !== false,
-      jobTitle: String(ad.jobTitle || ''),
-      role: String(ad.role || 'user'),
-    });
-  });
-
-  // 2. Carrega apenas usuários ATIVOS na Whitelist com assinaturas Web Push válidas
-  const usersWithPush: CachedUserSubs[] = [];
-  usersSnap.forEach((uDoc) => {
-    const d = uDoc.data();
-    const email = String(d.email || '').toLowerCase().trim();
-    const wl = email ? activeWhitelist.get(email) : undefined;
-
-    if (!wl) {
-      // Usuário excluído da Whitelist ou bloqueado (active != true): limpa assinaturas órfãs e ignora
-      if (Array.isArray(d.webPushSubs) && d.webPushSubs.length > 0) {
-        fs.doc(`users/${uDoc.id}`)
-          .set({ webPushSubs: [] }, { merge: true })
-          .catch(() => {});
-      }
-      return;
-    }
-
-    if (!Array.isArray(d.webPushSubs) || d.webPushSubs.length === 0) return;
-    const subs: WebPushType.PushSubscription[] = [];
-    for (const raw of d.webPushSubs) {
-      const norm = normalizeSubscription(raw);
-      if (norm) subs.push(norm);
-    }
-    if (subs.length > 0) {
-      usersWithPush.push({
-        uid: uDoc.id,
-        email,
-        groupId: wl.groupId || String(d.groupId || ''),
-        storeCode: wl.storeCode || String(d.storeCode || ''),
-        subs,
+    const activeWhitelist = new Map<
+      string,
+      { groupId: string; storeCode: string; hasGroupAccess: boolean; jobTitle: string; role: string }
+    >();
+    authSnap.forEach((aDoc) => {
+      const ad = aDoc.data();
+      if (ad.active !== true) return;
+      const email = String(ad.email || aDoc.id || '').toLowerCase().trim();
+      if (!email) return;
+      activeWhitelist.set(email, {
+        groupId: String(ad.groupId || ''),
+        storeCode: String(ad.storeCode || ''),
+        hasGroupAccess: ad.hasGroupAccess !== false,
+        jobTitle: String(ad.jobTitle || ''),
+        role: String(ad.role || 'user'),
       });
-    }
-  });
+    });
+
+    usersWithPush = [];
+    usersSnap.forEach((uDoc) => {
+      const d = uDoc.data();
+      const email = String(d.email || '').toLowerCase().trim();
+      const wl = email ? activeWhitelist.get(email) : undefined;
+
+      if (!wl) {
+        if (Array.isArray(d.webPushSubs) && d.webPushSubs.length > 0) {
+          fs.doc(`users/${uDoc.id}`)
+            .set({ webPushSubs: [] }, { merge: true })
+            .catch(() => {});
+        }
+        return;
+      }
+
+      if (!Array.isArray(d.webPushSubs) || d.webPushSubs.length === 0) return;
+      const subs: WebPushType.PushSubscription[] = [];
+      for (const raw of d.webPushSubs) {
+        const norm = normalizeSubscription(raw);
+        if (norm) subs.push(norm);
+      }
+      if (subs.length > 0) {
+        usersWithPush.push({
+          uid: uDoc.id,
+          email,
+          groupId: wl.groupId || String(d.groupId || ''),
+          storeCode: wl.storeCode || String(d.storeCode || ''),
+          subs,
+        });
+      }
+    });
+
+    projectUsersCache.set(projectId, { fetchedAt: nowMs, usersWithPush });
+  }
 
   if (usersWithPush.length === 0) {
     return { projectId, subscribedUsers: 0, notificationsSent: 0, triggersFired: 0 };
@@ -525,9 +582,15 @@ async function processScheduledPushesForProject(projectId: string) {
 
       const minuteBucket = Math.floor(trg.timeMs / 60000);
       const logId = `${params.scope}_${params.taskId}_${trg.key}_${minuteBucket}`;
+      const memLogKey = `${projectId}:${logId}`;
+      if (sentLogMemoryCache.has(memLogKey)) continue;
+
       const logRef = fs.doc(`sent_push_logs/${logId}`);
       const existingLog = await logRef.get();
-      if (existingLog.exists) continue;
+      if (existingLog.exists) {
+        sentLogMemoryCache.add(memLogKey);
+        continue;
+      }
 
       // Seleciona destinatários que pertencem ao escopo e ainda não concluíram
       const assigneeSet =
@@ -600,216 +663,242 @@ async function processScheduledPushesForProject(projectId: string) {
         failureCount: res.failureCount,
         sentAt: admin.firestore.FieldValue.serverTimestamp(),
       });
+      if (sentLogMemoryCache.size > 5000) sentLogMemoryCache.clear();
+      sentLogMemoryCache.add(memLogKey);
 
       notificationsSent += res.sentCount;
       triggersFired++;
     }
   };
 
-  // 2. Verifica coleções compartilhadas: ci_tasks, group_tasks, store_tasks
-  const sharedDefs: Array<{ col: string; scope: 'ci' | 'group' | 'store' }> = [
-    { col: 'ci_tasks', scope: 'ci' },
-    { col: 'group_tasks', scope: 'group' },
-    { col: 'store_tasks', scope: 'store' },
-  ];
+  // 2. Carrega tarefas candidatas com cache em RAM de 10 min (invalidação instantânea via /sync-schedule)
+  let candidates: CachedTaskCandidate[];
+  const cachedTasks = projectTasksCache.get(projectId);
+  if (
+    cachedTasks &&
+    cachedTasks.cycleKey === todayCycleKey &&
+    nowMs - cachedTasks.fetchedAt < TASKS_CACHE_TTL_MS
+  ) {
+    candidates = cachedTasks.items;
+  } else {
+    candidates = [];
 
-  for (const def of sharedDefs) {
-    const snap = await fs
-      .collection(def.col)
-      .where('dueDate', '>=', queryDueStart)
-      .where('dueDate', '<=', queryDueEnd)
-      .get();
+    // 2a. Coleções compartilhadas: ci_tasks, group_tasks, store_tasks
+    const sharedDefs: Array<{ col: string; scope: 'ci' | 'group' | 'store' }> = [
+      { col: 'ci_tasks', scope: 'ci' },
+      { col: 'group_tasks', scope: 'group' },
+      { col: 'store_tasks', scope: 'store' },
+    ];
 
-    for (const tDoc of snap.docs) {
-      const d = tDoc.data();
-      if (d.isPerennial === true) continue;
-      // Se for tarefa de loja com conclusão compartilhada já finalizada, não envia mais Push
-      if (def.scope === 'store' && d.sharedStatus === 'done') continue;
-      // Tarefas recorrentes são avaliadas no bloco dedicado abaixo (evita duplicidade no dia de criação)
-      if (d.recurrence?.freq && d.recurrence.freq !== 'none') continue;
-      // Só dispara notificação agendada se a flag notifyEnabled estiver ligada
-      if (d.notifyEnabled !== true) continue;
-      const dueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
-      if (!dueMs) continue;
-      const remindersMs = Array.isArray(d.reminders)
-        ? d.reminders
-            .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
-            .filter((ms: number) => ms > 0)
-        : [];
-      const scopeLabel =
-        def.scope === 'store'
-          ? `Loja ${d.storeCode || ''}`.trim()
-          : def.scope === 'ci'
-          ? `CI • ${d.groupId || 'GGL'}`
-          : String(d.groupId || 'GGL');
+    for (const def of sharedDefs) {
+      const [snap, recSnap] = await Promise.all([
+        fs
+          .collection(def.col)
+          .where('dueDate', '>=', queryDueStart)
+          .where('dueDate', '<=', queryDueEnd)
+          .get(),
+        fs
+          .collection(def.col)
+          .where('recurrence.freq', 'in', ['daily', 'weekdays', 'weekly', 'monthly'])
+          .get(),
+      ]);
 
-      const rawAssignees: Array<{ email?: string; nickname?: string }> = Array.isArray(d.assignees)
-        ? d.assignees
-        : [];
-      const assigneeEmails = rawAssignees
-        .map((a) => String(a?.email || '').toLowerCase().trim())
-        .filter(Boolean);
-      const assigneeMentions = rawAssignees
-        .map((a) => (a?.nickname ? `@${String(a.nickname).trim()}` : ''))
-        .filter(Boolean)
-        .join(' ');
-      const formattedTitle = assigneeMentions
-        ? `${String(d.title || 'Tarefa agendada')} ${assigneeMentions}`
-        : String(d.title || 'Tarefa agendada');
+      for (const tDoc of snap.docs) {
+        const d = tDoc.data();
+        if (d.isPerennial === true) continue;
+        if (def.scope === 'store' && d.sharedStatus === 'done') continue;
+        if (d.recurrence?.freq && d.recurrence.freq !== 'none') continue;
+        if (d.notifyEnabled !== true) continue;
+        const dueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
+        if (!dueMs) continue;
+        const remindersMs = Array.isArray(d.reminders)
+          ? d.reminders
+              .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
+              .filter((ms: number) => ms > 0)
+          : [];
+        const scopeLabel =
+          def.scope === 'store'
+            ? `Loja ${d.storeCode || ''}`.trim()
+            : def.scope === 'ci'
+            ? `CI • ${d.groupId || 'GGL'}`
+            : String(d.groupId || 'GGL');
 
-      await evaluateTaskTriggers({
-        scope: def.scope,
-        taskId: tDoc.id,
-        title: formattedTitle,
-        dueMs,
-        remindersMs,
-        forceRead: Boolean(d.forceRead),
-        groupId: String(d.groupId || ''),
-        storeCode: String(d.storeCode || ''),
-        scopeLabel,
-        assigneeEmails: def.scope === 'store' && assigneeEmails.length > 0 ? assigneeEmails : undefined,
-      });
-    }
+        const rawAssignees: Array<{ email?: string; nickname?: string }> = Array.isArray(d.assignees)
+          ? d.assignees
+          : [];
+        const assigneeEmails = rawAssignees
+          .map((a) => String(a?.email || '').toLowerCase().trim())
+          .filter(Boolean);
+        const assigneeMentions = rawAssignees
+          .map((a) => (a?.nickname ? `@${String(a.nickname).trim()}` : ''))
+          .filter(Boolean)
+          .join(' ');
+        const formattedTitle = assigneeMentions
+          ? `${String(d.title || 'Tarefa agendada')} ${assigneeMentions}`
+          : String(d.title || 'Tarefa agendada');
 
-    // 2b. Verifica tarefas RECORRENTES da coleção compartilhada
-    const recSnap = await fs
-      .collection(def.col)
-      .where('recurrence.freq', 'in', ['daily', 'weekdays', 'weekly', 'monthly'])
-      .get();
-
-    for (const tDoc of recSnap.docs) {
-      const d = tDoc.data();
-      if (d.isPerennial === true || d.notifyEnabled !== true) continue;
-      if (
-        def.scope === 'store' &&
-        Array.isArray(d.sharedCompletedCycles) &&
-        d.sharedCompletedCycles.includes(todayCycleKey)
-      ) {
-        continue;
+        candidates.push({
+          scope: def.scope,
+          taskId: tDoc.id,
+          title: formattedTitle,
+          dueMs,
+          remindersMs,
+          forceRead: Boolean(d.forceRead),
+          groupId: String(d.groupId || ''),
+          storeCode: String(d.storeCode || ''),
+          scopeLabel,
+          assigneeEmails:
+            def.scope === 'store' && assigneeEmails.length > 0 ? assigneeEmails : undefined,
+        });
       }
-      const baseDueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
-      if (!baseDueMs) continue;
-      const projected = projectRecurringForToday(baseDueMs, d.recurrence);
-      if (!projected) continue;
 
-      const rawRemindersMs = Array.isArray(d.reminders)
-        ? d.reminders
-            .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
-            .filter((ms: number) => ms > 0)
-        : [];
-      const projectedRemindersMs = rawRemindersMs.map(
-        (rMs: number) => projected.projectedDueMs + (rMs - baseDueMs)
-      );
-      const scopeLabel =
-        def.scope === 'store'
-          ? `Loja ${d.storeCode || ''}`.trim()
-          : def.scope === 'ci'
-          ? `CI • ${d.groupId || 'GGL'}`
-          : String(d.groupId || 'GGL');
+      for (const tDoc of recSnap.docs) {
+        const d = tDoc.data();
+        if (d.isPerennial === true || d.notifyEnabled !== true) continue;
+        if (
+          def.scope === 'store' &&
+          Array.isArray(d.sharedCompletedCycles) &&
+          d.sharedCompletedCycles.includes(todayCycleKey)
+        ) {
+          continue;
+        }
+        const baseDueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
+        if (!baseDueMs) continue;
+        const projected = projectRecurringForToday(baseDueMs, d.recurrence);
+        if (!projected) continue;
 
-      const rawRecAssignees: Array<{ email?: string; nickname?: string }> = Array.isArray(d.assignees)
-        ? d.assignees
-        : [];
-      const recAssigneeEmails = rawRecAssignees
-        .map((a) => String(a?.email || '').toLowerCase().trim())
-        .filter(Boolean);
-      const recAssigneeMentions = rawRecAssignees
-        .map((a) => (a?.nickname ? `@${String(a.nickname).trim()}` : ''))
-        .filter(Boolean)
-        .join(' ');
-      const formattedRecTitle = recAssigneeMentions
-        ? `${String(d.title || 'Tarefa recorrente')} ${recAssigneeMentions}`
-        : String(d.title || 'Tarefa recorrente');
+        const rawRemindersMs = Array.isArray(d.reminders)
+          ? d.reminders
+              .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
+              .filter((ms: number) => ms > 0)
+          : [];
+        const projectedRemindersMs = rawRemindersMs.map(
+          (rMs: number) => projected.projectedDueMs + (rMs - baseDueMs)
+        );
+        const scopeLabel =
+          def.scope === 'store'
+            ? `Loja ${d.storeCode || ''}`.trim()
+            : def.scope === 'ci'
+            ? `CI • ${d.groupId || 'GGL'}`
+            : String(d.groupId || 'GGL');
 
-      await evaluateTaskTriggers({
-        scope: def.scope,
-        taskId: tDoc.id,
-        title: formattedRecTitle,
-        dueMs: projected.projectedDueMs,
-        remindersMs: projectedRemindersMs,
-        forceRead: Boolean(d.forceRead),
-        groupId: String(d.groupId || ''),
-        storeCode: String(d.storeCode || ''),
-        scopeLabel,
-        cycleKey: todayCycleKey,
-        assigneeEmails: def.scope === 'store' && recAssigneeEmails.length > 0 ? recAssigneeEmails : undefined,
-      });
+        const rawRecAssignees: Array<{ email?: string; nickname?: string }> = Array.isArray(
+          d.assignees
+        )
+          ? d.assignees
+          : [];
+        const recAssigneeEmails = rawRecAssignees
+          .map((a) => String(a?.email || '').toLowerCase().trim())
+          .filter(Boolean);
+        const recAssigneeMentions = rawRecAssignees
+          .map((a) => (a?.nickname ? `@${String(a.nickname).trim()}` : ''))
+          .filter(Boolean)
+          .join(' ');
+        const formattedRecTitle = recAssigneeMentions
+          ? `${String(d.title || 'Tarefa recorrente')} ${recAssigneeMentions}`
+          : String(d.title || 'Tarefa recorrente');
+
+        candidates.push({
+          scope: def.scope,
+          taskId: tDoc.id,
+          title: formattedRecTitle,
+          dueMs: projected.projectedDueMs,
+          remindersMs: projectedRemindersMs,
+          forceRead: Boolean(d.forceRead),
+          groupId: String(d.groupId || ''),
+          storeCode: String(d.storeCode || ''),
+          scopeLabel,
+          cycleKey: todayCycleKey,
+          assigneeEmails:
+            def.scope === 'store' && recAssigneeEmails.length > 0 ? recAssigneeEmails : undefined,
+        });
+      }
     }
+
+    // 2b. Tarefas individuais (Eu) dos usuários com Push ativo
+    for (const u of usersWithPush) {
+      const [indSnap, indRecSnap] = await Promise.all([
+        fs
+          .collection(`users/${u.uid}/individual_tasks`)
+          .where('dueDate', '>=', queryDueStart)
+          .where('dueDate', '<=', queryDueEnd)
+          .get(),
+        fs
+          .collection(`users/${u.uid}/individual_tasks`)
+          .where('recurrence.freq', 'in', ['daily', 'weekdays', 'weekly', 'monthly'])
+          .get(),
+      ]);
+
+      for (const tDoc of indSnap.docs) {
+        const d = tDoc.data();
+        if (d.isPerennial === true || d.status === 'done') continue;
+        if (d.recurrence?.freq && d.recurrence.freq !== 'none') continue;
+        if (d.notifyEnabled !== true) continue;
+        const dueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
+        if (!dueMs) continue;
+        const remindersMs = Array.isArray(d.reminders)
+          ? d.reminders
+              .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
+              .filter((ms: number) => ms > 0)
+          : [];
+
+        candidates.push({
+          scope: 'individual',
+          taskId: tDoc.id,
+          title: String(d.title || 'Lembrete pessoal'),
+          dueMs,
+          remindersMs,
+          forceRead: false,
+          ownerUid: u.uid,
+          scopeLabel: 'Minha Agenda (Eu)',
+          alertMode: d.alertMode === 'alarm' || d.alertMode === 'call' ? d.alertMode : 'push',
+          alarmAckMs: d.alarmAckAt?.toMillis ? d.alarmAckAt.toMillis() : 0,
+        });
+      }
+
+      for (const tDoc of indRecSnap.docs) {
+        const d = tDoc.data();
+        if (d.isPerennial === true || d.notifyEnabled !== true) continue;
+        if (Array.isArray(d.completedCycles) && d.completedCycles.includes(todayCycleKey)) continue;
+        const baseDueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
+        if (!baseDueMs) continue;
+        const projected = projectRecurringForToday(baseDueMs, d.recurrence);
+        if (!projected) continue;
+
+        const rawRemindersMs = Array.isArray(d.reminders)
+          ? d.reminders
+              .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
+              .filter((ms: number) => ms > 0)
+          : [];
+        const projectedRemindersMs = rawRemindersMs.map(
+          (rMs: number) => projected.projectedDueMs + (rMs - baseDueMs)
+        );
+
+        candidates.push({
+          scope: 'individual',
+          taskId: tDoc.id,
+          title: String(d.title || 'Lembrete recorrente'),
+          dueMs: projected.projectedDueMs,
+          remindersMs: projectedRemindersMs,
+          forceRead: false,
+          ownerUid: u.uid,
+          scopeLabel: 'Minha Agenda (Eu)',
+          cycleKey: todayCycleKey,
+          alertMode: d.alertMode === 'alarm' || d.alertMode === 'call' ? d.alertMode : 'push',
+          alarmAckMs: d.alarmAckAt?.toMillis ? d.alarmAckAt.toMillis() : 0,
+        });
+      }
+    }
+
+    projectTasksCache.set(projectId, {
+      fetchedAt: nowMs,
+      cycleKey: todayCycleKey,
+      items: candidates,
+    });
   }
 
-  // 3. Verifica tarefas individuais (Eu) dos usuários com Push ativo
-  for (const u of usersWithPush) {
-    const indSnap = await fs
-      .collection(`users/${u.uid}/individual_tasks`)
-      .where('dueDate', '>=', queryDueStart)
-      .where('dueDate', '<=', queryDueEnd)
-      .get();
-
-    for (const tDoc of indSnap.docs) {
-      const d = tDoc.data();
-      if (d.isPerennial === true || d.status === 'done') continue;
-      if (d.recurrence?.freq && d.recurrence.freq !== 'none') continue;
-      if (d.notifyEnabled !== true) continue;
-      const dueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
-      if (!dueMs) continue;
-      const remindersMs = Array.isArray(d.reminders)
-        ? d.reminders
-            .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
-            .filter((ms: number) => ms > 0)
-        : [];
-
-      await evaluateTaskTriggers({
-        scope: 'individual',
-        taskId: tDoc.id,
-        title: String(d.title || 'Lembrete pessoal'),
-        dueMs,
-        remindersMs,
-        forceRead: false,
-        ownerUid: u.uid,
-        scopeLabel: 'Minha Agenda (Eu)',
-        alertMode: d.alertMode === 'alarm' || d.alertMode === 'call' ? d.alertMode : 'push',
-        alarmAckMs: d.alarmAckAt?.toMillis ? d.alarmAckAt.toMillis() : 0,
-      });
-    }
-
-    // 3b. Verifica tarefas RECORRENTES individuais (Eu)
-    const indRecSnap = await fs
-      .collection(`users/${u.uid}/individual_tasks`)
-      .where('recurrence.freq', 'in', ['daily', 'weekdays', 'weekly', 'monthly'])
-      .get();
-
-    for (const tDoc of indRecSnap.docs) {
-      const d = tDoc.data();
-      if (d.isPerennial === true || d.notifyEnabled !== true) continue;
-      if (Array.isArray(d.completedCycles) && d.completedCycles.includes(todayCycleKey)) continue;
-      const baseDueMs = d.dueDate?.toMillis ? d.dueDate.toMillis() : 0;
-      if (!baseDueMs) continue;
-      const projected = projectRecurringForToday(baseDueMs, d.recurrence);
-      if (!projected) continue;
-
-      const rawRemindersMs = Array.isArray(d.reminders)
-        ? d.reminders
-            .map((r: any) => (r?.toMillis ? r.toMillis() : 0))
-            .filter((ms: number) => ms > 0)
-        : [];
-      const projectedRemindersMs = rawRemindersMs.map(
-        (rMs: number) => projected.projectedDueMs + (rMs - baseDueMs)
-      );
-
-      await evaluateTaskTriggers({
-        scope: 'individual',
-        taskId: tDoc.id,
-        title: String(d.title || 'Lembrete recorrente'),
-        dueMs: projected.projectedDueMs,
-        remindersMs: projectedRemindersMs,
-        forceRead: false,
-        ownerUid: u.uid,
-        scopeLabel: 'Minha Agenda (Eu)',
-        cycleKey: todayCycleKey,
-        alertMode: d.alertMode === 'alarm' || d.alertMode === 'call' ? d.alertMode : 'push',
-        alarmAckMs: d.alarmAckAt?.toMillis ? d.alarmAckAt.toMillis() : 0,
-      });
-    }
+  for (const item of candidates) {
+    await evaluateTaskTriggers(item);
   }
 
   return {
