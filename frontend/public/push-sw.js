@@ -35,9 +35,10 @@ self.addEventListener('push', (event) => {
     badge: '/icons/badge-96x96.png',
     tag: data.taskId
       ? isAlarm
-        ? `alarm-${data.taskId}`
+        ? `alarm-${data.taskId}-${data.triggerLabel || Date.now()}`
         : `task-${data.taskId}`
       : `agenda-pernam-${Date.now()}`,
+    silent: false,
     renotify: true,
     vibrate: isAlarm
       ? [700, 300, 700, 300, 700, 300, 700]

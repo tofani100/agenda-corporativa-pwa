@@ -444,22 +444,46 @@ async function processScheduledPushesForProject(projectId: string) {
     alertMode?: 'push' | 'alarm' | 'call';
     alarmAckMs?: number;
   }) => {
-    const triggers: Array<{ key: string; timeMs: number; prefix: string; burstStep?: number }> = [];
+    const triggers: Array<{
+      key: string;
+      timeMs: number;
+      baseTimeMs: number;
+      prefix: string;
+      burstStep?: number;
+    }> = [];
     const isAlarmMode = params.alertMode === 'alarm' || params.alertMode === 'call';
 
     if (params.remindersMs.length === 0) {
-      triggers.push({ key: 'due', timeMs: params.dueMs, prefix: '⏰ No horário', burstStep: 1 });
+      triggers.push({
+        key: 'due',
+        timeMs: params.dueMs,
+        baseTimeMs: params.dueMs,
+        prefix: '⏰ No horário',
+        burstStep: 1,
+      });
     } else {
       for (const rMs of params.remindersMs) {
         const diffMin = Math.round((rMs - params.dueMs) / 60000);
         if (Math.abs(diffMin) < 2) {
-          triggers.push({ key: 'due', timeMs: rMs, prefix: '⏰ No horário', burstStep: 1 });
+          triggers.push({
+            key: 'due',
+            timeMs: rMs,
+            baseTimeMs: rMs,
+            prefix: '⏰ No horário',
+            burstStep: 1,
+          });
         } else {
           const prefix =
             diffMin < 0
               ? `🔔 Em ${Math.abs(diffMin)} min`
               : `⚠️ Atrasada (+${diffMin}m)`;
-          triggers.push({ key: `rem_${diffMin}`, timeMs: rMs, prefix, burstStep: 1 });
+          triggers.push({
+            key: `rem_${diffMin}`,
+            timeMs: rMs,
+            baseTimeMs: rMs,
+            prefix,
+            burstStep: 1,
+          });
         }
       }
     }
@@ -471,12 +495,14 @@ async function processScheduledPushesForProject(projectId: string) {
         triggers.push({
           key: `${bt.key}_b2`,
           timeMs: bt.timeMs + 60_000,
+          baseTimeMs: bt.timeMs,
           prefix: '📞 Chamada Insistente (2/3)',
           burstStep: 2,
         });
         triggers.push({
           key: `${bt.key}_b3`,
           timeMs: bt.timeMs + 120_000,
+          baseTimeMs: bt.timeMs,
           prefix: '🚨 Último Chamado (3/3)',
           burstStep: 3,
         });
@@ -486,13 +512,13 @@ async function processScheduledPushesForProject(projectId: string) {
     for (const trg of triggers) {
       if (trg.timeMs < triggerWindowStart || trg.timeMs > triggerWindowEnd) continue;
 
-      // Se o usuário já atendeu/recusou/adiou o alarme após o disparo inicial, cancela os toques 2/3 e 3/3
+      // Cancela os toques 2/3 e 3/3 SOMENTE se o usuário atendeu/recusou/adiou DEPOIS do disparo inicial
       if (
         isAlarmMode &&
         trg.burstStep &&
         trg.burstStep > 1 &&
         params.alarmAckMs &&
-        params.alarmAckMs >= trg.timeMs - 180_000
+        params.alarmAckMs >= trg.baseTimeMs
       ) {
         continue;
       }
