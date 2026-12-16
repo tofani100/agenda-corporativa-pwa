@@ -965,6 +965,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
     };
   }, []);
 
+  // Registra ciência do alarme no Firestore para interromper imediatamente a rajada (toques 2/3 e 3/3)
+  const handleAcknowledgeAlarm = (task: DisplayTask) => {
+    if (!profile?.uid || task.source !== 'individual') return;
+    updateDoc(doc(db, 'users', profile.uid, 'individual_tasks', task.id), {
+      alarmAckAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  };
+
   // Adiar alarme individual (+10 min): atualiza prazo e lembrete no Firestore para novo disparo
   const handleSnoozeAlarmTask = async (task: DisplayTask, minutes = 10) => {
     if (!profile?.uid || task.source !== 'individual') return;
@@ -977,6 +986,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         reminders: [nextTs],
         notifyEnabled: true,
         alertMode: 'alarm',
+        alarmAckAt: serverTimestamp(),
         status: 'pending',
         updatedAt: serverTimestamp(),
       });
@@ -2223,6 +2233,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Tela Cheia de Alarme / Chamada Recebida (estilo Toki — aba Eu) */}
       <IncomingCallAlarmOverlay
         alarm={activeAlarmCall}
+        onAcknowledge={handleAcknowledgeAlarm}
         onDismiss={() => setActiveAlarmCall(null)}
         onSnooze={handleSnoozeAlarmTask}
         onComplete={handleToggleDone}

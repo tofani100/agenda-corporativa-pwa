@@ -108,6 +108,7 @@ rules_version = '2';
 //      - completedCycles: list<string> | null (optional, <= 120 cycle keys, each <= 16 chars)
 //      - notifyEnabled: bool (optional)
 //      - alertMode: string | null (optional, 'push' | 'alarm' | 'call')
+//      - alarmAckAt: timestamp | null (optional)
 //      - reminders: list (optional, <= 10 items)
 //      - attachments: list<map> (optional, <= 10 metadata objects; no raw files)
 //      - sortOrder: number | null (optional, -1000000..1000000)
@@ -733,7 +734,7 @@ service cloud.firestore {
         && hasOnlyAllowedFields(data, [
           'title', 'description', 'icon', 'dueDate', 'customDueDate',
           'priority', 'status', 'forceRead', 'isPerennial', 'recurrence', 'completedCycles',
-          'notifyEnabled', 'alertMode', 'reminders', 'attachments',
+          'notifyEnabled', 'alertMode', 'alarmAckAt', 'reminders', 'attachments',
           'sortOrder', 'completedAt', 'createdAt', 'updatedAt', 'uid', 'createdBy'
         ])
         && uidUnchanged(data, uid)
@@ -751,6 +752,7 @@ service cloud.firestore {
         && (!('completedCycles' in data) || data.completedCycles == null || isValidCompletedCycles(data.completedCycles))
         && (!('notifyEnabled' in data) || data.notifyEnabled is bool)
         && (!('alertMode' in data) || data.alertMode == null || data.alertMode in ['push', 'alarm', 'call'])
+        && isOptionalTimestamp(data, 'alarmAckAt')
         && (!('reminders' in data) || data.reminders == null || isValidReminders(data.reminders))
         && (!('attachments' in data) || data.attachments == null || isValidAttachments(data.attachments))
         && (!('sortOrder' in data) || data.sortOrder == null || (data.sortOrder is number && data.sortOrder >= -1000000 && data.sortOrder <= 1000000))

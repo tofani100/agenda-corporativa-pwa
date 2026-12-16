@@ -11,6 +11,7 @@ import {
   Repeat,
   UserCheck,
   PhoneCall,
+  Volume2,
 } from 'lucide-react';
 import {
   AlertMode,
@@ -23,6 +24,7 @@ import {
   TaskTab,
 } from '../types';
 import { TASK_ICON_OPTIONS, DynamicTaskIcon } from '../utils/lucideIconMap';
+import { playAlarmPreview } from '../utils/alarmSound';
 import { processAndUploadAttachment } from '../services/imageCompressor';
 import { fetchStoreMembers } from '../services/storeMembersService';
 import { useAdminMode } from '../contexts/AdminModeContext';
@@ -910,10 +912,32 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                     </button>
                   </div>
                   {(alertMode === 'alarm' || alertMode === 'call') && (
-                    <p className="text-[11px] text-[#003399] font-medium leading-tight mt-1.5">
-                      Tela cheia estilo chamada recebida com toque sonoro, vibração longa e leitura
-                      por voz ao atender.
-                    </p>
+                    <div className="mt-2 p-2 rounded-lg bg-amber-50/90 border border-amber-200 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-[#003399] font-semibold leading-tight">
+                          Rajada insistente: até <strong>3 toques</strong> (00:00, +1m, +2m) +
+                          tela cheia estilo chamada e voz ao atender.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => playAlarmPreview()}
+                          className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-amber-300 text-[10px] font-extrabold text-[#003399] hover:bg-amber-100 transition cursor-pointer"
+                        >
+                          <Volume2 className="w-3 h-3" aria-hidden="true" />
+                          <span>Ouvir</span>
+                        </button>
+                      </div>
+                      <details className="text-[10px] text-slate-600">
+                        <summary className="cursor-pointer font-bold text-[#003399] hover:underline">
+                          Dica: deixar o som ainda mais alto com tela bloqueada (Android)
+                        </summary>
+                        <p className="mt-1 leading-relaxed text-slate-600">
+                          Segure o ícone <strong>Agenda Pernam</strong> na tela inicial →{' '}
+                          <strong>Informações do app</strong> → <strong>Notificações</strong> →{' '}
+                          troque o <strong>Som</strong> para um toque longo/alarme do aparelho.
+                        </p>
+                      </details>
+                    </div>
                   )}
                 </div>
               )}

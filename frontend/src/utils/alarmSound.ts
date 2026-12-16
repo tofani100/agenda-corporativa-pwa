@@ -1,6 +1,6 @@
 /**
- * Motor leve de toque sonoro (Web Audio API), vibração contínua e leitura em voz alta (PT-BR)
- * para a tela cheia de Alarme / Chamada Recebida (estilo Toki).
+ * Motor de toque sonoro amplificado (Web Audio API + DynamicsCompressor),
+ * vibração contínua e leitura em voz alta (PT-BR) para o Alarme / Chamada Recebida.
  */
 
 let sharedAudioCtx: AudioContext | null = null;
@@ -37,33 +37,64 @@ function playSingleRingBurst(): void {
   }
 
   const now = ctx.currentTime;
-  // Acorde duplo estilo toque moderno de smartphone (limpo, corporativo e audível)
+
+  // Compressor suave para máxima projeção sonora no alto-falante do celular sem distorcer
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.setValueAtTime(-12, now);
+  compressor.knee.setValueAtTime(12, now);
+  compressor.ratio.setValueAtTime(6, now);
+  compressor.attack.setValueAtTime(0.005, now);
+  compressor.release.setValueAtTime(0.15, now);
+  compressor.connect(ctx.destination);
+
+  // Cadência de chamada corporativa nítida e forte na faixa de máxima projeção (880Hz–1760Hz)
   const tones = [
-    { start: 0, dur: 0.22, f1: 659.25, f2: 880.0 },     // E5 + A5
-    { start: 0.28, dur: 0.22, f1: 783.99, f2: 1046.5 }, // G5 + C6
-    { start: 0.62, dur: 0.35, f1: 880.0, f2: 1174.66 }, // A5 + D6
+    { start: 0.0, dur: 0.2, f1: 880.0, f2: 1318.5 },   // A5 + E6
+    { start: 0.24, dur: 0.2, f1: 1046.5, f2: 1567.98 }, // C6 + G6
+    { start: 0.48, dur: 0.34, f1: 1174.66, f2: 1760.0 }, // D6 + A6
+    { start: 0.92, dur: 0.2, f1: 880.0, f2: 1318.5 },
+    { start: 1.16, dur: 0.34, f1: 1174.66, f2: 1760.0 },
   ];
 
   for (const tone of tones) {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now + tone.start);
-    gain.gain.exponentialRampToValueAtTime(0.24, now + tone.start + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.75, now + tone.start + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.start + tone.dur);
-    gain.connect(ctx.destination);
+    gain.connect(compressor);
 
     const osc1 = ctx.createOscillator();
-    osc1.type = 'sine';
+    osc1.type = 'triangle';
     osc1.frequency.setValueAtTime(tone.f1, now + tone.start);
     osc1.connect(gain);
     osc1.start(now + tone.start);
     osc1.stop(now + tone.start + tone.dur + 0.02);
 
     const osc2 = ctx.createOscillator();
-    osc2.type = 'triangle';
+    osc2.type = 'sine';
     osc2.frequency.setValueAtTime(tone.f2, now + tone.start);
     osc2.connect(gain);
     osc2.start(now + tone.start);
     osc2.stop(now + tone.start + tone.dur + 0.02);
+  }
+}
+
+/**
+ * Reproduz 1 rajada curta de prévia para o usuário testar o volume do alarme no formulário.
+ */
+export function playAlarmPreview(): void {
+  unlockAlarmAudio();
+  try {
+    playSingleRingBurst();
+  } catch {
+    // ignora
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate([300, 120, 300]);
+    } catch {
+      // ignora
+    }
   }
 }
 
@@ -73,21 +104,21 @@ export function startAlarmRingtone(): void {
     playSingleRingBurst();
     ringIntervalId = setInterval(() => {
       playSingleRingBurst();
-    }, 2200);
+    }, 2100);
   } catch {
     // navegador pode bloquear som sem interação prévia
   }
 
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try {
-      navigator.vibrate([500, 250, 500]);
+      navigator.vibrate([600, 220, 600, 220, 600]);
       vibrateIntervalId = setInterval(() => {
         try {
-          navigator.vibrate([500, 250, 500]);
+          navigator.vibrate([600, 220, 600, 220, 600]);
         } catch {
           // ignora
         }
-      }, 2200);
+      }, 2100);
     } catch {
       // ignora
     }

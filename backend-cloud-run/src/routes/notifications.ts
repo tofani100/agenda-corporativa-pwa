@@ -442,28 +442,60 @@ async function processScheduledPushesForProject(projectId: string) {
     cycleKey?: string;
     assigneeEmails?: string[];
     alertMode?: 'push' | 'alarm' | 'call';
+    alarmAckMs?: number;
   }) => {
-    const triggers: Array<{ key: string; timeMs: number; prefix: string }> = [];
+    const triggers: Array<{ key: string; timeMs: number; prefix: string; burstStep?: number }> = [];
+    const isAlarmMode = params.alertMode === 'alarm' || params.alertMode === 'call';
 
     if (params.remindersMs.length === 0) {
-      triggers.push({ key: 'due', timeMs: params.dueMs, prefix: '⏰ No horário' });
+      triggers.push({ key: 'due', timeMs: params.dueMs, prefix: '⏰ No horário', burstStep: 1 });
     } else {
       for (const rMs of params.remindersMs) {
         const diffMin = Math.round((rMs - params.dueMs) / 60000);
         if (Math.abs(diffMin) < 2) {
-          triggers.push({ key: 'due', timeMs: rMs, prefix: '⏰ No horário' });
+          triggers.push({ key: 'due', timeMs: rMs, prefix: '⏰ No horário', burstStep: 1 });
         } else {
           const prefix =
             diffMin < 0
               ? `🔔 Em ${Math.abs(diffMin)} min`
               : `⚠️ Atrasada (+${diffMin}m)`;
-          triggers.push({ key: `rem_${diffMin}`, timeMs: rMs, prefix });
+          triggers.push({ key: `rem_${diffMin}`, timeMs: rMs, prefix, burstStep: 1 });
         }
+      }
+    }
+
+    // Rajada Insistente (3 toques: 0 min, +1 min e +2 min) para tarefas da aba Eu em modo Alarme
+    if (params.scope === 'individual' && isAlarmMode) {
+      const baseTriggers = [...triggers];
+      for (const bt of baseTriggers) {
+        triggers.push({
+          key: `${bt.key}_b2`,
+          timeMs: bt.timeMs + 60_000,
+          prefix: '📞 Chamada Insistente (2/3)',
+          burstStep: 2,
+        });
+        triggers.push({
+          key: `${bt.key}_b3`,
+          timeMs: bt.timeMs + 120_000,
+          prefix: '🚨 Último Chamado (3/3)',
+          burstStep: 3,
+        });
       }
     }
 
     for (const trg of triggers) {
       if (trg.timeMs < triggerWindowStart || trg.timeMs > triggerWindowEnd) continue;
+
+      // Se o usuário já atendeu/recusou/adiou o alarme após o disparo inicial, cancela os toques 2/3 e 3/3
+      if (
+        isAlarmMode &&
+        trg.burstStep &&
+        trg.burstStep > 1 &&
+        params.alarmAckMs &&
+        params.alarmAckMs >= trg.timeMs - 180_000
+      ) {
+        continue;
+      }
 
       const minuteBucket = Math.floor(trg.timeMs / 60000);
       const logId = `${params.scope}_${params.taskId}_${trg.key}_${minuteBucket}`;
@@ -497,10 +529,13 @@ async function processScheduledPushesForProject(projectId: string) {
 
       if (targetSubs.length === 0) continue;
 
-      const isAlarmMode = params.alertMode === 'alarm' || params.alertMode === 'call';
+      const alarmTitlePrefix =
+        trg.burstStep && trg.burstStep > 1
+          ? trg.prefix
+          : `📞 Alarme (1/3)`;
       const res = await sendWebPushBatch(targetSubs, {
         title: isAlarmMode
-          ? `📞 Alarme • ${params.scopeLabel}`
+          ? `${alarmTitlePrefix} • ${params.scopeLabel}`
           : `${trg.prefix} • ${params.scopeLabel}`,
         body: params.title,
         taskId: params.taskId,
@@ -707,6 +742,7 @@ async function processScheduledPushesForProject(projectId: string) {
         ownerUid: u.uid,
         scopeLabel: 'Minha Agenda (Eu)',
         alertMode: d.alertMode === 'alarm' || d.alertMode === 'call' ? d.alertMode : 'push',
+        alarmAckMs: d.alarmAckAt?.toMillis ? d.alarmAckAt.toMillis() : 0,
       });
     }
 
@@ -745,6 +781,7 @@ async function processScheduledPushesForProject(projectId: string) {
         scopeLabel: 'Minha Agenda (Eu)',
         cycleKey: todayCycleKey,
         alertMode: d.alertMode === 'alarm' || d.alertMode === 'call' ? d.alertMode : 'push',
+        alarmAckMs: d.alarmAckAt?.toMillis ? d.alarmAckAt.toMillis() : 0,
       });
     }
   }

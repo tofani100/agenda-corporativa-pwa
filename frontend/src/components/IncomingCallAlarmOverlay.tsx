@@ -24,6 +24,7 @@ export interface ActiveAlarmCall {
 
 interface IncomingCallAlarmOverlayProps {
   alarm: ActiveAlarmCall | null;
+  onAcknowledge?: (task: DisplayTask) => void;
   onDismiss: () => void;
   onSnooze: (task: DisplayTask, minutes: number) => Promise<void> | void;
   onComplete: (task: DisplayTask) => Promise<void> | void;
@@ -32,6 +33,7 @@ interface IncomingCallAlarmOverlayProps {
 
 export const IncomingCallAlarmOverlay: React.FC<IncomingCallAlarmOverlayProps> = ({
   alarm,
+  onAcknowledge,
   onDismiss,
   onSnooze,
   onComplete,
@@ -55,6 +57,7 @@ export const IncomingCallAlarmOverlay: React.FC<IncomingCallAlarmOverlayProps> =
       stopAlarmRingtone();
       setAnswered(true);
       setMuted(false);
+      onAcknowledge?.(alarm.task);
       speakTaskReminder(alarm.task.title, alarm.task.description);
     } else {
       setAnswered(false);
@@ -91,12 +94,14 @@ export const IncomingCallAlarmOverlay: React.FC<IncomingCallAlarmOverlayProps> =
     stopAlarmRingtone();
     setAnswered(true);
     setMuted(false);
+    onAcknowledge?.(task);
     speakTaskReminder(task.title, task.description);
   };
 
   const handleDecline = () => {
     stopAlarmRingtone();
     stopSpeakingReminder();
+    onAcknowledge?.(task);
     onDismiss();
   };
 
