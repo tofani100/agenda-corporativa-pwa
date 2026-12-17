@@ -62,13 +62,24 @@ export function buildStoreDisplayLabel(storeCode: string, storeName: string): st
   return `${c} ${n}`;
 }
 
-export async function fetchStoreVisits(storeCode: string): Promise<StoreVisit[]> {
+export async function fetchStoreVisits(
+  storeCode: string,
+  ownerUid?: string
+): Promise<StoreVisit[]> {
   if (!storeCode) return [];
-  const q = query(
-    collection(db, 'store_visits'),
-    where('storeCode', '==', storeCode),
-    orderBy('visitDate', 'desc')
-  );
+  // Para perfis regionais (Diretor Regional / VM - Regional), isola estritamente pelas visitas do próprio autor
+  // (sem orderBy composto para não exigir índice composto; ordenamos localmente por visitDate desc)
+  const q = ownerUid
+    ? query(
+        collection(db, 'store_visits'),
+        where('storeCode', '==', storeCode),
+        where('createdBy', '==', ownerUid)
+      )
+    : query(
+        collection(db, 'store_visits'),
+        where('storeCode', '==', storeCode),
+        orderBy('visitDate', 'desc')
+      );
   const snap = await getDocs(q);
   const items: StoreVisit[] = [];
   snap.forEach((docSnap) => {
@@ -113,6 +124,7 @@ export async function fetchStoreVisits(storeCode: string): Promise<StoreVisit[]>
       updatedAt,
     });
   });
+  items.sort((a, b) => b.visitDate.getTime() - a.visitDate.getTime());
   return items;
 }
 

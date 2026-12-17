@@ -354,7 +354,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!pendingApprovalUser) return;
     const reqRef = doc(db, 'access_requests', pendingApprovalUser.email);
     const storeLabel = details.isRegionalOnly
-      ? 'Diretor Regional (Somente GGL)'
+      ? `${details.jobTitle.trim() || 'Diretor Regional'} (Somente GGL)`
       : `${details.requestedStoreCode} ${details.requestedStoreName}`.trim();
 
     const payload = {

@@ -32,6 +32,7 @@ import {
   AccessRequest,
   AuthorizedUser,
   CorporateGroup,
+  isRegionalJobTitle,
   JOB_TITLE_OPTIONS,
   JobTitle,
   StoreUnit,
@@ -72,7 +73,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
   const [confirmDeleteEmail, setConfirmDeleteEmail] = useState<string | null>(null);
 
   const isDefaultGglViewerJob = (title?: string) =>
-    title === 'Diretor Regional' || title === 'Gerente' || title === 'Supervisor';
+    isRegionalJobTitle(title) || title === 'Gerente' || title === 'Supervisor';
 
   // Form Colaborador (Whitelist + Chapa + Apelido + Cargo + Loja + GGL) — inicia sempre recolhido
   const [whitelistFormOpen, setWhitelistFormOpen] = useState<boolean>(false);
@@ -90,7 +91,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
   const [canPostToStore, setCanPostToStore] = useState<boolean>(false);
 
   const allowedJobTitles = isStoreManager
-    ? JOB_TITLE_OPTIONS.filter((t) => t !== 'Diretor Regional')
+    ? JOB_TITLE_OPTIONS.filter((t) => !isRegionalJobTitle(t))
     : JOB_TITLE_OPTIONS;
 
   // Form Grupo (ex: GGL 04)
@@ -240,18 +241,18 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
       : 'Assessor de Clientes';
 
     const safeJobTitle: JobTitle =
-      isStoreManager && resolvedJobTitle === 'Diretor Regional'
+      isStoreManager && isRegionalJobTitle(resolvedJobTitle)
         ? 'Assessor de Clientes'
         : resolvedJobTitle;
 
     const resolvedRole: UserRole =
-      !isStoreManager && safeJobTitle === 'Diretor Regional' ? 'admin' : 'user';
+      !isStoreManager && isRegionalJobTitle(safeJobTitle) ? 'admin' : 'user';
 
     return {
       groupId: resolvedGroup,
       storeCode: isStoreManager
         ? profile?.storeCode || ''
-        : safeJobTitle === 'Diretor Regional'
+        : isRegionalJobTitle(safeJobTitle)
         ? ''
         : matchedStore?.code || req.requestedStoreCode || '',
       hasGroupAccess: isDefaultGglViewerJob(safeJobTitle),
@@ -330,7 +331,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
 
     const effectiveStoreCode = isStoreManager
       ? profile?.storeCode || ''
-      : jobTitle === 'Diretor Regional'
+      : isRegionalJobTitle(jobTitle)
       ? ''
       : selectedStoreCode.trim();
     const matchedStore = stores.find((s) => s.code === effectiveStoreCode);
@@ -845,7 +846,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                           onChange={(e) => {
                             const nextTitle = e.target.value as JobTitle;
                             const nextRole: UserRole =
-                              !isStoreManager && nextTitle === 'Diretor Regional'
+                              !isStoreManager && isRegionalJobTitle(nextTitle)
                                 ? 'admin'
                                 : opt.role === 'master'
                                 ? 'master'
@@ -856,7 +857,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                                 ...opt,
                                 jobTitle: nextTitle,
                                 role: nextRole,
-                                storeCode: nextTitle === 'Diretor Regional' ? '' : opt.storeCode,
+                                storeCode: isRegionalJobTitle(nextTitle) ? '' : opt.storeCode,
                                 hasGroupAccess: isDefaultGglViewerJob(nextTitle),
                               },
                             }));
@@ -899,7 +900,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                         {/* Seletor de Loja filtrado pela GGL */}
                         <select
                           aria-label={`Loja para ${req.email}`}
-                          disabled={isStoreManager || opt.jobTitle === 'Diretor Regional'}
+                          disabled={isStoreManager || isRegionalJobTitle(opt.jobTitle)}
                           value={opt.storeCode}
                           onChange={(e) =>
                             setQuickApproveOpts((prev) => ({
@@ -909,7 +910,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                           }
                           className="px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white disabled:bg-slate-100"
                         >
-                          <option value="">Sem Loja (Diretor Regional)</option>
+                          <option value="">Sem Loja (Regional)</option>
                           {filteredStores.map((s) => (
                             <option key={s.code} value={s.code}>
                               {s.code} {s.name}
@@ -1065,7 +1066,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                   onChange={(e) => {
                     const next = e.target.value as JobTitle;
                     setJobTitle(next);
-                    if (next === 'Diretor Regional' && !isStoreManager) {
+                    if (isRegionalJobTitle(next) && !isStoreManager) {
                       setRole('admin');
                       setSelectedStoreCode('');
                       setHasGroupAccess(true);
@@ -1133,12 +1134,12 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                 </label>
                 <select
                   id="wl-store"
-                  disabled={isStoreManager || jobTitle === 'Diretor Regional'}
+                  disabled={isStoreManager || isRegionalJobTitle(jobTitle)}
                   value={isStoreManager ? profile?.storeCode || '' : selectedStoreCode}
                   onChange={(e) => setSelectedStoreCode(e.target.value)}
                   className="w-full px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white disabled:bg-slate-100"
                 >
-                  {!isStoreManager && <option value="">Sem loja fixa (Diretor Regional)</option>}
+                  {!isStoreManager && <option value="">Sem loja fixa (Regional)</option>}
                   {visibleStoresForForm.map((s) => (
                     <option key={s.code} value={s.code}>
                       {s.code} {s.name} {s.groupId ? `(${s.groupId})` : ''}
@@ -1298,7 +1299,7 @@ export const MasterPanel: React.FC<MasterPanelProps> = ({ onBack }) => {
                     <div className="flex flex-wrap items-center gap-1.5 mt-1">
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
                         <Store className="w-3 h-3" aria-hidden="true" />
-                        {u.storeCode ? `${u.storeCode} ${u.storeName}` : 'Diretor Regional (Todas as lojas da GGL)'}
+                        {u.storeCode ? `${u.storeCode} ${u.storeName}` : `${u.jobTitle || 'Regional'} (Todas as lojas da GGL)`}
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useAuth } from './AuthContext';
+import { isRegionalJobTitle } from '../types';
 
 interface AdminModeContextValue {
   isAdminMode: boolean;
@@ -30,9 +31,9 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isAdminMode, setIsAdminMode] = useState<boolean>(false);
 
   const isMaster = profile?.role === 'master';
-  // Somente o cargo "Diretor Regional" (além do Gestor Master) acessa a aba Visita e o seletor multi-loja
+  // Cargos regionais ("Diretor Regional" e "VM - Regional"), além do Gestor Master, acessam a aba Visita e o seletor multi-loja
   const isRegionalDirector = Boolean(
-    !isMaster && profile?.jobTitle === 'Diretor Regional' && profile?.groupId
+    !isMaster && isRegionalJobTitle(profile?.jobTitle) && profile?.groupId
   );
   const isStoreManager = Boolean(
     !isMaster &&
@@ -43,13 +44,13 @@ export const AdminModeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const canUseAdminMode =
     profile?.role === 'admin' ||
     profile?.role === 'master' ||
-    profile?.jobTitle === 'Diretor Regional';
+    isRegionalJobTitle(profile?.jobTitle);
   const canManageApprovals = isMaster || isRegionalDirector || isStoreManager;
   const canSwitchStore = isMaster || isRegionalDirector;
 
   const isLeader = profile?.jobTitle === 'Líder';
   const hasDefaultGglView =
-    profile?.jobTitle === 'Diretor Regional' ||
+    isRegionalJobTitle(profile?.jobTitle) ||
     profile?.jobTitle === 'Gerente' ||
     profile?.jobTitle === 'Supervisor';
   // Cargo Líder nunca acessa a aba GGL, independente do perfil (user/admin)

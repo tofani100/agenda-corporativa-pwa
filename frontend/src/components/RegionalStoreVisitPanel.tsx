@@ -121,7 +121,9 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
 
     (async () => {
       try {
-        const list = await fetchStoreVisits(storeCode);
+        // Isolamento independente: Diretor Regional e VM - Regional veem apenas suas próprias visitas; Master vê todas
+        const ownerFilter = profile.role === 'master' ? undefined : profile.uid;
+        const list = await fetchStoreVisits(storeCode, ownerFilter);
         if (cancelled) return;
         setVisits(list);
         if (list.length > 0) {
@@ -144,7 +146,7 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
     return () => {
       cancelled = true;
     };
-  }, [storeCode, stopListening]);
+  }, [storeCode, profile.role, profile.uid, stopListening]);
 
   // Sincroniza campos editáveis quando muda a visita selecionada
   useEffect(() => {
@@ -577,6 +579,7 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
                 <option key={v.id} value={v.id}>
                   {idx === 0 ? 'Mais recente — ' : ''}
                   {formatShortDateTime(v.visitDate)}
+                  {profile.role === 'master' && v.createdByName ? ` • ${v.createdByName}` : ''}
                   {v.commitments.length > 0
                     ? ` (${v.commitments.filter((c) => !c.done).length} pend.)`
                     : ''}

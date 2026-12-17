@@ -17,6 +17,7 @@ export type JobTitle =
   | 'Líder'
   | 'Supervisor'
   | 'Gerente'
+  | 'VM - Regional'
   | 'Diretor Regional';
 
 export const JOB_TITLE_OPTIONS: JobTitle[] = [
@@ -24,8 +25,13 @@ export const JOB_TITLE_OPTIONS: JobTitle[] = [
   'Líder',
   'Supervisor',
   'Gerente',
+  'VM - Regional',
   'Diretor Regional',
 ];
+
+export function isRegionalJobTitle(title?: string | null): boolean {
+  return title === 'Diretor Regional' || title === 'VM - Regional';
+}
 
 export interface CorporateGroup {
   id: string;

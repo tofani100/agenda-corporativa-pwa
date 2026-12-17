@@ -16,7 +16,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { db } from '../services/firebase';
-import { CorporateGroup, JOB_TITLE_OPTIONS, JobTitle, StoreUnit } from '../types';
+import { CorporateGroup, isRegionalJobTitle, JOB_TITLE_OPTIONS, JobTitle, StoreUnit } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { VersionFooter } from '../components/VersionFooter';
 
@@ -61,7 +61,7 @@ export const Login: React.FC = () => {
   const [reqSent, setReqSent] = useState<boolean>(false);
   const [reqError, setReqError] = useState<string | null>(null);
 
-  const isRegionalOnly = reqJobTitle === 'Diretor Regional';
+  const isRegionalOnly = isRegionalJobTitle(reqJobTitle);
 
   useEffect(() => {
     if (!pendingApprovalUser) return;
@@ -331,7 +331,7 @@ export const Login: React.FC = () => {
                     <span className="text-slate-500">Unidade / Loja:</span>{' '}
                     <strong>
                       {isRegionalOnly
-                        ? 'Diretor Regional (Acompanha todas as lojas da GGL)'
+                        ? `${reqJobTitle} (Acompanha todas as lojas da GGL)`
                         : `${reqStoreCode} ${selectedStoreObj?.name || ''}`}
                     </strong>
                   </p>
@@ -388,7 +388,7 @@ export const Login: React.FC = () => {
                     onChange={(e) => {
                       const next = e.target.value as JobTitle;
                       setReqJobTitle(next);
-                      if (next === 'Diretor Regional') {
+                      if (isRegionalJobTitle(next)) {
                         setReqStoreCode('');
                       }
                     }}
