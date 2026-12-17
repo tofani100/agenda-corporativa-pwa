@@ -17,6 +17,7 @@ import {
   StructuralChecklistItem,
   UserProfile,
   VisitCommitmentItem,
+  VisitProfileType,
 } from '../types';
 
 export const DEFAULT_STRUCTURAL_QUESTIONS: Array<{ id: string; question: string }> = [
@@ -92,6 +93,7 @@ export async function fetchStoreVisits(
       storeCode: String(d.storeCode || storeCode),
       storeName: String(d.storeName || ''),
       groupId: String(d.groupId || ''),
+      visitProfileType: d.visitProfileType === 'vm' ? 'vm' : 'director',
       visitDate,
       freeNotes: String(d.freeNotes || ''),
       structuralChecklist:
@@ -132,7 +134,8 @@ export async function createStoreVisit(
   storeCode: string,
   storeName: string,
   groupId: string,
-  profile: UserProfile
+  profile: UserProfile,
+  visitProfileType: VisitProfileType = 'director'
 ): Promise<StoreVisit> {
   const now = new Date();
   const structuralChecklist = createDefaultStructuralChecklist();
@@ -140,6 +143,7 @@ export async function createStoreVisit(
     storeCode,
     storeName,
     groupId,
+    visitProfileType,
     visitDate: Timestamp.fromDate(now),
     freeNotes: '',
     structuralChecklist,
@@ -157,6 +161,7 @@ export async function createStoreVisit(
     storeCode,
     storeName,
     groupId,
+    visitProfileType,
     visitDate: now,
     freeNotes: '',
     structuralChecklist,

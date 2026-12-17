@@ -25,6 +25,7 @@ import {
   StructuralChecklistStatus,
   UserProfile,
   VisitCommitmentItem,
+  VisitProfileType,
 } from '../types';
 import {
   buildStoreDisplayLabel,
@@ -47,6 +48,7 @@ interface RegionalStoreVisitPanelProps {
   storeName: string;
   groupId: string;
   profile: UserProfile;
+  visitProfileType?: VisitProfileType;
 }
 
 type VisitTopic = 'voice' | 'structural' | 'commitments';
@@ -66,7 +68,9 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
   storeName,
   groupId,
   profile,
+  visitProfileType = 'director',
 }) => {
+  const isVmMode = visitProfileType === 'vm';
   const [visits, setVisits] = useState<StoreVisit[]>([]);
   const [selectedVisitId, setSelectedVisitId] = useState<string>('');
   const [activeTopic, setActiveTopic] = useState<VisitTopic>('voice');
@@ -121,9 +125,12 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
 
     (async () => {
       try {
-        // Isolamento independente: Diretor Regional e VM - Regional veem apenas suas próprias visitas; Master vê todas
+        // Isolamento independente: Diretor Regional e VM - Regional veem apenas suas próprias visitas; Master filtra por modo ativo
         const ownerFilter = profile.role === 'master' ? undefined : profile.uid;
-        const list = await fetchStoreVisits(storeCode, ownerFilter);
+        const allList = await fetchStoreVisits(storeCode, ownerFilter);
+        const list = allList.filter(
+          (v) => (v.visitProfileType || 'director') === visitProfileType
+        );
         if (cancelled) return;
         setVisits(list);
         if (list.length > 0) {
@@ -146,7 +153,7 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
     return () => {
       cancelled = true;
     };
-  }, [storeCode, profile.role, profile.uid, stopListening]);
+  }, [storeCode, profile.role, profile.uid, visitProfileType, stopListening]);
 
   // Sincroniza campos editáveis quando muda a visita selecionada
   useEffect(() => {
@@ -244,7 +251,8 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
         storeCode,
         storeName,
         groupId || profile.groupId || 'GGL',
-        profile
+        profile,
+        visitProfileType
       );
       setVisits((prev) => [created, ...prev]);
       setSelectedVisitId(created.id);
@@ -513,15 +521,36 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
   return (
     <div className="space-y-2.5">
       {/* Cabeçalho do Histórico de Visitas + Botão Nova Visita */}
-      <div className="bg-white rounded-xl border border-slate-200 p-2.5 shadow-2xs space-y-2">
+      <div
+        className={`rounded-xl border p-2.5 shadow-2xs space-y-2 ${
+          isVmMode
+            ? 'bg-pink-50/60 border-pink-200'
+            : 'bg-white border-slate-200'
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#003399] flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">Visita Regional • {storeLabel}</span>
-            </p>
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0 ${
+                  isVmMode
+                    ? 'bg-pink-600 text-white'
+                    : 'bg-[#003399] text-white'
+                }`}
+              >
+                {isVmMode ? 'VM REGIONAL' : 'DIRETOR REGIONAL'}
+              </span>
+              <p
+                className={`text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1 min-w-0 ${
+                  isVmMode ? 'text-pink-700' : 'text-[#003399]'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{storeLabel}</span>
+              </p>
+            </div>
             {managerEmail && (
-              <p className="text-[10px] text-slate-500 truncate mt-0.5">
+              <p className="text-[10px] text-slate-500 truncate">
                 Gerente destino: <span className="font-bold text-slate-700">{managerEmail}</span>
               </p>
             )}
@@ -550,7 +579,11 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
               type="button"
               onClick={handleCreateNewVisit}
               disabled={creating}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#003399] hover:bg-[#0044CC] text-white text-xs font-extrabold shadow-2xs transition cursor-pointer disabled:opacity-50 shrink-0"
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-white text-xs font-extrabold shadow-2xs transition cursor-pointer disabled:opacity-50 shrink-0 ${
+                isVmMode
+                  ? 'bg-pink-600 hover:bg-pink-700'
+                  : 'bg-[#003399] hover:bg-[#0044CC]'
+              }`}
             >
               {creating ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -627,10 +660,16 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
             type="button"
             onClick={handleCreateNewVisit}
             disabled={creating}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#003399] hover:bg-[#0044CC] text-white text-xs font-extrabold shadow-xs transition cursor-pointer"
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-white text-xs font-extrabold shadow-xs transition cursor-pointer ${
+              isVmMode
+                ? 'bg-pink-600 hover:bg-pink-700'
+                : 'bg-[#003399] hover:bg-[#0044CC]'
+            }`}
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>Iniciar 1ª Visita nesta Loja</span>
+            <span>
+              {isVmMode ? 'Iniciar 1ª Visita VM Regional' : 'Iniciar 1ª Visita Diretor Regional'}
+            </span>
           </button>
         </div>
       ) : (
@@ -642,7 +681,9 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
               onClick={() => setActiveTopic('voice')}
               className={`flex flex-col sm:flex-row items-center justify-center gap-1 py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
                 activeTopic === 'voice'
-                  ? 'bg-[#003399] text-white shadow-2xs'
+                  ? isVmMode
+                    ? 'bg-pink-600 text-white shadow-2xs'
+                    : 'bg-[#003399] text-white shadow-2xs'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
@@ -655,7 +696,9 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
               onClick={() => setActiveTopic('structural')}
               className={`flex flex-col sm:flex-row items-center justify-center gap-1 py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
                 activeTopic === 'structural'
-                  ? 'bg-[#003399] text-white shadow-2xs'
+                  ? isVmMode
+                    ? 'bg-pink-600 text-white shadow-2xs'
+                    : 'bg-[#003399] text-white shadow-2xs'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
@@ -670,7 +713,9 @@ export const RegionalStoreVisitPanel: React.FC<RegionalStoreVisitPanelProps> = (
               onClick={() => setActiveTopic('commitments')}
               className={`flex flex-col sm:flex-row items-center justify-center gap-1 py-2 px-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${
                 activeTopic === 'commitments'
-                  ? 'bg-[#003399] text-white shadow-2xs'
+                  ? isVmMode
+                    ? 'bg-pink-600 text-white shadow-2xs'
+                    : 'bg-[#003399] text-white shadow-2xs'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >

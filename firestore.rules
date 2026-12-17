@@ -217,6 +217,7 @@ rules_version = '2';
 //       - storeName: string | null (optional, <= 150 chars)
 //       - groupId: string (required, 1..100 chars, immutable)
 //       - visitDate: timestamp (required)
+//       - visitProfileType: string | null (optional, 'director' | 'vm')
 //       - freeNotes: string | null (optional, <= 20000 chars)
 //       - structuralChecklist: list | null (optional, <= 30 items)
 //       - commitments: list | null (optional, <= 50 items)
@@ -939,7 +940,7 @@ service cloud.firestore {
     function isValidStoreVisit(data) {
       return hasRequiredFields(data, ['storeCode', 'groupId', 'visitDate', 'createdBy', 'createdAt'])
         && hasOnlyAllowedFields(data, [
-          'storeCode', 'storeName', 'groupId', 'visitDate', 'freeNotes',
+          'storeCode', 'storeName', 'groupId', 'visitDate', 'visitProfileType', 'freeNotes',
           'structuralChecklist', 'commitments', 'createdBy', 'createdByName',
           'createdByEmail', 'createdAt', 'updatedAt'
         ])
@@ -947,6 +948,7 @@ service cloud.firestore {
         && isOptionalString(data, 'storeName', 150)
         && data.groupId is string && data.groupId.size() >= 1 && data.groupId.size() <= 100
         && data.visitDate is timestamp
+        && (!('visitProfileType' in data) || data.visitProfileType == null || data.visitProfileType in ['director', 'vm'])
         && isOptionalString(data, 'freeNotes', 20000)
         && (!('structuralChecklist' in data) || data.structuralChecklist == null || (data.structuralChecklist is list && data.structuralChecklist.size() <= 30))
         && (!('commitments' in data) || data.commitments == null || (data.commitments is list && data.commitments.size() <= 50))

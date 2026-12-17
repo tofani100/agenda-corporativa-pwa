@@ -284,11 +284,14 @@ export interface VisitCommitmentItem {
   doneAt: string | null;
 }
 
+export type VisitProfileType = 'director' | 'vm';
+
 export interface StoreVisit {
   id: string;
   storeCode: string;
   storeName: string;
   groupId: string;
+  visitProfileType?: VisitProfileType;
   visitDate: Date;
   freeNotes: string;
   structuralChecklist: StructuralChecklistItem[];

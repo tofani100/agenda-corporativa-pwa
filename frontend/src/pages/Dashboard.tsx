@@ -50,6 +50,7 @@ import {
   TaskOverride,
   TaskRecurrence,
   TaskTab,
+  VisitProfileType,
 } from '../types';
 import {
   doesRecurrenceMatchDate,
@@ -164,9 +165,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [selectedStoreCode, setSelectedStoreCode] = useState<string>(() =>
     canSwitchStore ? '' : profile?.storeCode || ''
   );
-  // Exclusivo do Gestor Master: alterna em 1 toque na aba entre "LOJA" (própria unidade) e "Visita" (visão Regional)
-  const [masterStoreView, setMasterStoreView] = useState<'store' | 'visit'>('store');
-  const isVisitViewActive = isMaster ? masterStoreView === 'visit' : canSwitchStore;
+  // Exclusivo do Gestor Master: alterna em 1 toque na aba entre:
+  // 1) "LOJA" (própria unidade) -> 2) "DIRETOR REGIONAL" -> 3) "VM REGIONAL" (rosa) -> volta p/ "LOJA"
+  const [masterStoreView, setMasterStoreView] = useState<'store' | 'visit_director' | 'visit_vm'>(
+    'store'
+  );
+  const isVisitViewActive = isMaster ? masterStoreView !== 'store' : canSwitchStore;
+  const activeVisitProfile: VisitProfileType = isMaster
+    ? masterStoreView === 'visit_vm'
+      ? 'vm'
+      : 'director'
+    : profile?.jobTitle === 'VM - Regional'
+    ? 'vm'
+    : 'director';
 
   // Carrega lojas disponíveis para Diretor Regional (da sua GGL) ou Gestor Master (todas)
   useEffect(() => {
@@ -1908,7 +1919,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
               type="button"
               onClick={() => {
                 if (activeTab === 'store' && isMaster) {
-                  setMasterStoreView((prev) => (prev === 'store' ? 'visit' : 'store'));
+                  setMasterStoreView((prev) =>
+                    prev === 'store'
+                      ? 'visit_director'
+                      : prev === 'visit_director'
+                      ? 'visit_vm'
+                      : 'store'
+                  );
                 } else {
                   setActiveTab('store');
                 }
@@ -1919,22 +1936,36 @@ export const Dashboard: React.FC<DashboardProps> = ({
               title={
                 isMaster
                   ? activeTab === 'store'
-                    ? isVisitViewActive
-                      ? 'Toque novamente para voltar à aba LOJA'
-                      : 'Toque novamente para alternar para a aba Visita'
-                    : 'Abrir aba LOJA / Visita'
+                    ? masterStoreView === 'store'
+                      ? 'Toque novamente para abrir Visita • Diretor Regional'
+                      : masterStoreView === 'visit_director'
+                      ? 'Toque novamente para abrir Visita • VM Regional'
+                      : 'Toque novamente para voltar à aba LOJA'
+                    : 'Abrir aba LOJA / Diretor Regional / VM Regional'
                   : undefined
               }
               className={`flex items-center justify-center gap-1 py-1.5 px-1 sm:px-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition cursor-pointer min-w-0 ${
                 activeTab === 'store'
-                  ? isAdminMode
+                  ? isVisitViewActive && activeVisitProfile === 'vm'
+                    ? 'bg-pink-600 text-white shadow-2xs'
+                    : isAdminMode
                     ? 'bg-[#B91C1C] text-white shadow-2xs'
                     : 'bg-[#003399] text-white shadow-2xs'
+                  : isVisitViewActive && activeVisitProfile === 'vm'
+                  ? 'text-pink-700 hover:bg-pink-50'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               <Store className="hidden sm:block w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="whitespace-nowrap">{isVisitViewActive ? 'Visita' : 'LOJA'}</span>
+              <span className="whitespace-nowrap">
+                {!isVisitViewActive
+                  ? 'LOJA'
+                  : activeVisitProfile === 'vm'
+                  ? 'VM Reg.'
+                  : isMaster
+                  ? 'Dir. Reg.'
+                  : 'Visita'}
+              </span>
               {isMaster && activeTab === 'store' && (
                 <ArrowLeftRight className="w-3 h-3 shrink-0 opacity-80" aria-hidden="true" />
               )}
@@ -2065,7 +2096,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         )}
 
-        {/* Painel Exclusivo de Visita Regional (Diretor Regional sempre; Master quando alternar para Visita) */}
+        {/* Painel Exclusivo de Visita Regional (Diretor Regional / VM Regional; Master alterna entre LOJA, Dir. Regional e VM Regional) */}
         {activeTab === 'store' && isVisitViewActive && !activeSmartFilter && profile ? (
           visitStoreCode ? (
             <RegionalStoreVisitPanel
@@ -2077,10 +2108,32 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 ''
               }
               profile={profile}
+              visitProfileType={activeVisitProfile}
             />
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-500">
-              Selecione uma loja acima para registrar ou consultar visitas regionais.
+            <div
+              className={`rounded-2xl border p-6 text-center space-y-2 ${
+                activeVisitProfile === 'vm'
+                  ? 'bg-pink-50/70 border-pink-200'
+                  : 'bg-white border-slate-200'
+              }`}
+            >
+              <span
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                  activeVisitProfile === 'vm'
+                    ? 'bg-pink-600 text-white'
+                    : 'bg-[#003399] text-white'
+                }`}
+              >
+                {activeVisitProfile === 'vm' ? 'VM REGIONAL' : 'DIRETOR REGIONAL'}
+              </span>
+              <p className="text-xs text-slate-600 font-medium">
+                Selecione uma loja acima para registrar ou consultar visitas{' '}
+                <strong>
+                  {activeVisitProfile === 'vm' ? 'da VM Regional' : 'do Diretor Regional'}
+                </strong>
+                .
+              </p>
             </div>
           )
         ) : /* Lista Compacta de Alta Densidade (~52px por linha) */
