@@ -81,6 +81,7 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
   const { profile } = useAuth();
   const {
     isAdminMode,
+    canUseAdminMode,
     canEditCiGlobal,
     canEditGroupGlobal,
     canEditStoreGlobal,
@@ -528,7 +529,18 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   htmlFor="reschedule-datetime"
                   className="block text-xs font-bold text-[#EA580C]"
                 >
-                  Nova data/hora {isSharedTask && !isAdminMode ? '(só para você)' : ''}:
+                  Nova data/hora{' '}
+                  {task.source === 'store' &&
+                  task.assignees &&
+                  task.assignees.length > 0 &&
+                  canUseAdminMode
+                    ? `(reagenda e notifica ${task.assignees.map((a) => `@${a.nickname}`).join(', ')})`
+                    : isSharedTask && !isAdminMode
+                    ? '(só para você)'
+                    : isSharedTask
+                    ? '(para toda a equipe)'
+                    : ''}
+                  :
                 </label>
                 <div className="flex items-center gap-2">
                   <input

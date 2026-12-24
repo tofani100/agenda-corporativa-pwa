@@ -326,6 +326,7 @@ export async function dispatchWebPushToScope(params: {
   scope: 'ci' | 'group' | 'store';
   groupId: string;
   storeCode?: string;
+  assigneeEmails?: string[];
   title: string;
   body: string;
   taskId?: string;
@@ -364,11 +365,19 @@ export async function dispatchWebPushToScope(params: {
       });
     }
 
+    const assigneeFilterSet =
+      params.assigneeEmails && params.assigneeEmails.length > 0
+        ? new Set(params.assigneeEmails.map((e) => e.toLowerCase().trim()).filter(Boolean))
+        : null;
+
     const subscriptions: StoredWebPushSub[] = [];
     snap.forEach((uDoc) => {
       const uData = uDoc.data();
       const email = String(uData.email || '').toLowerCase().trim();
       if (wlSnap && (!email || !activeEmails.has(email))) {
+        return;
+      }
+      if (assigneeFilterSet && (!email || !assigneeFilterSet.has(email))) {
         return;
       }
       const subs = uData.webPushSubs;

@@ -148,6 +148,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [activatingPush, setActivatingPush] = useState<boolean>(false);
   const {
     isAdminMode,
+    canUseAdminMode,
     isMaster,
     canSwitchStore,
     hasCiAccess,
@@ -1278,11 +1279,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const handleReschedule = async (task: DisplayTask, newDate: Date) => {
     if (!profile) return;
 
+    const oldBaseMs = task.baseDueDate.getTime();
+    const newBaseMs = newDate.getTime();
+    const newDueTs = Timestamp.fromDate(newDate);
+    const shiftedReminders =
+      task.reminders && task.reminders.length > 0
+        ? task.reminders.map((r) => Timestamp.fromMillis(newBaseMs + (r.getTime() - oldBaseMs)))
+        : [newDueTs];
+
     if (task.source === 'ci' || task.source === 'group' || task.source === 'store') {
+      const hasAssignees = Boolean(task.assignees && task.assignees.length > 0);
+      const canGlobalRescheduleAssignedStoreTask = Boolean(
+        task.source === 'store' && hasAssignees && canUseAdminMode
+      );
       const isGlobal =
         (task.source === 'ci' && canEditCiGlobal) ||
         (task.source === 'group' && canEditGroupGlobal) ||
-        (task.source === 'store' && canEditStoreGlobal);
+        (task.source === 'store' && (canEditStoreGlobal || canGlobalRescheduleAssignedStoreTask));
 
       if (isGlobal) {
         const colName =
@@ -1291,10 +1304,53 @@ export const Dashboard: React.FC<DashboardProps> = ({
             : task.source === 'ci'
             ? 'ci_tasks'
             : 'group_tasks';
+        const shouldNotify = Boolean(task.notifyEnabled || hasAssignees);
+
         await updateDoc(doc(db, colName, task.id), {
-          dueDate: Timestamp.fromDate(newDate),
+          dueDate: newDueTs,
+          reminders: shouldNotify ? shiftedReminders : [],
+          notifyEnabled: shouldNotify,
           updatedAt: serverTimestamp(),
         });
+
+        // Se havia override local antigo de reagendamento no próprio usuário, limpa customDueDate para refletir a nova data global
+        const existingOverride = overridesMap[task.id];
+        if (existingOverride?.customDueDate) {
+          updateDoc(doc(db, 'users', profile.uid, 'task_overrides', task.id), {
+            customDueDate: null,
+            status: existingOverride.status === 'done' ? 'done' : 'pending',
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+
+        if (shouldNotify) {
+          void notifyScheduleChanged();
+        }
+
+        // Quando há colaboradores citados (@apelido) em tarefa não concluída da Loja, notifica os citados sobre o novo prazo
+        if (task.source === 'store' && hasAssignees && task.status !== 'done') {
+          const storeCodeTarget = task.storeCode || ownStoreCode;
+          const mentionsText = (task.assignees || []).map((a) => `@${a.nickname}`).join(' ');
+          const formattedNewDate = new Intl.DateTimeFormat('pt-BR', {
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          }).format(newDate);
+          if (storeCodeTarget) {
+            dispatchWebPushToScope({
+              scope: 'store',
+              groupId: task.groupId || profile.groupId || '',
+              storeCode: storeCodeTarget,
+              assigneeEmails: (task.assignees || []).map((a) => a.email),
+              title: `📅 Tarefa Reagendada • Loja ${storeCodeTarget}`,
+              body: `${task.title} ${mentionsText} — Novo prazo: ${formattedNewDate}`,
+              taskId: task.id,
+              forceRead: task.forceRead,
+              triggerLabel: 'rescheduled_assigned_store',
+            }).catch(() => {});
+          }
+        }
         return;
       }
 
@@ -1305,7 +1361,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {
           ...buildOverrideIdentity(task),
           status: 'rescheduled',
-          customDueDate: Timestamp.fromDate(newDate),
+          customDueDate: newDueTs,
           ...(existing ? {} : { createdAt: serverTimestamp() }),
           updatedAt: serverTimestamp(),
         },
@@ -1316,10 +1372,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
     await updateDoc(doc(db, 'users', profile.uid, 'individual_tasks', task.id), {
       status: 'rescheduled',
-      customDueDate: Timestamp.fromDate(newDate),
-      dueDate: Timestamp.fromDate(newDate),
+      customDueDate: newDueTs,
+      dueDate: newDueTs,
+      reminders: task.notifyEnabled ? shiftedReminders : [],
+      alarmAckAt: null,
       updatedAt: serverTimestamp(),
     });
+    if (task.notifyEnabled) {
+      void notifyScheduleChanged();
+    }
   };
 
   const handleSaveTaskDraft = async (draft: TaskFormDraft) => {
