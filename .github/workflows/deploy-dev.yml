@@ -35,19 +35,17 @@ jobs:
         run: npm run build
 
       - name: Deploy Firebase DEV (Hosting + Firestore Rules)
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV != '' }}
         env:
           FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV }}
         run: |
+          if [ -z "$FIREBASE_SA_JSON" ]; then
+            echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT_DEV não configurada. Deploy pulado."
+            exit 0
+          fi
           printf '%s' "$FIREBASE_SA_JSON" > /tmp/firebase-sa-dev.json
           export GOOGLE_APPLICATION_CREDENTIALS=/tmp/firebase-sa-dev.json
           npx -y firebase-tools@latest deploy --only hosting,firestore:rules --project agenda-pernam-dev --non-interactive
           rm -f /tmp/firebase-sa-dev.json
-
-      - name: Aviso se secret DEV não configurada
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEV == '' }}
-        run: |
-          echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT_DEV não configurada. Build DEV validado, mas deploy pulado."
 
       - name: Verificar se backend-cloud-run foi alterado
         id: backend_diff
@@ -61,13 +59,13 @@ jobs:
           fi
 
       - name: Autenticar Google Cloud (Cloud Run)
-        if: ${{ steps.backend_diff.outputs.changed == 'true' && (secrets.GCP_CLOUD_RUN_SA_KEY != '' || secrets.FIREBASE_SERVICE_ACCOUNT_PROD != '') }}
+        if: steps.backend_diff.outputs.changed == 'true'
         uses: google-github-actions/auth@v2
         with:
-          credentials_json: ${{ secrets.GCP_CLOUD_RUN_SA_KEY || secrets.FIREBASE_SERVICE_ACCOUNT_PROD }}
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD }}
 
       - name: Deploy Backend Cloud Run (agenda-pernam-api)
-        if: ${{ steps.backend_diff.outputs.changed == 'true' && (secrets.GCP_CLOUD_RUN_SA_KEY != '' || secrets.FIREBASE_SERVICE_ACCOUNT_PROD != '') }}
+        if: steps.backend_diff.outputs.changed == 'true'
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           service: agenda-pernam-api
