@@ -234,14 +234,14 @@ export const CalendarDateTimePicker: React.FC<CalendarDateTimePickerProps> = ({
         </div>
 
         <div className="p-3.5 space-y-3.5">
-          {/* Seletor de Hora e Minuto (compacto e rápido) */}
-          <div className="p-2.5 rounded-xl bg-[#F4F6F9] border border-slate-200 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#003399]">
+          {/* Seletor de Hora e Minuto (compacto, centralizado e sem cortes) */}
+          <div className="p-2.5 rounded-xl bg-[#F4F6F9] border border-slate-200 flex flex-col items-center gap-2">
+            <div className="flex items-center justify-center gap-1.5 text-xs font-extrabold text-[#003399]">
               <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Horário:</span>
+              <span>Horário</span>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-center gap-1.5">
               <div className="flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden">
                 <button
                   type="button"
