@@ -61,13 +61,13 @@ jobs:
           fi
 
       - name: Autenticar Google Cloud (Cloud Run)
-        if: ${{ steps.backend_diff.outputs.changed == 'true' && secrets.GCP_CLOUD_RUN_SA_KEY != '' }}
+        if: ${{ steps.backend_diff.outputs.changed == 'true' && (secrets.GCP_CLOUD_RUN_SA_KEY != '' || secrets.FIREBASE_SERVICE_ACCOUNT_PROD != '') }}
         uses: google-github-actions/auth@v2
         with:
-          credentials_json: ${{ secrets.GCP_CLOUD_RUN_SA_KEY }}
+          credentials_json: ${{ secrets.GCP_CLOUD_RUN_SA_KEY || secrets.FIREBASE_SERVICE_ACCOUNT_PROD }}
 
       - name: Deploy Backend Cloud Run (agenda-pernam-api)
-        if: ${{ steps.backend_diff.outputs.changed == 'true' && secrets.GCP_CLOUD_RUN_SA_KEY != '' }}
+        if: ${{ steps.backend_diff.outputs.changed == 'true' && (secrets.GCP_CLOUD_RUN_SA_KEY != '' || secrets.FIREBASE_SERVICE_ACCOUNT_PROD != '') }}
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           service: agenda-pernam-api
