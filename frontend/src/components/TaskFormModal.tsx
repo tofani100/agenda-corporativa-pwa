@@ -29,6 +29,7 @@ import { processAndUploadAttachment } from '../services/imageCompressor';
 import { fetchStoreMembers } from '../services/storeMembersService';
 import { useAdminMode } from '../contexts/AdminModeContext';
 import { useAuth } from '../contexts/AuthContext';
+import { CalendarDateTimePicker } from './CalendarDateTimePicker';
 
 export interface TaskFormDraft {
   id?: string;
@@ -627,13 +628,10 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                 Fixa por tempo indeterminado
               </div>
             ) : (
-              <input
+              <CalendarDateTimePicker
                 id="task-due"
-                type="datetime-local"
-                required
                 value={dueLocal}
-                onChange={(e) => setDueLocal(e.target.value)}
-                className="w-full px-2 py-1.5 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-[#0044CC]"
+                onChange={setDueLocal}
               />
             )}
           </div>

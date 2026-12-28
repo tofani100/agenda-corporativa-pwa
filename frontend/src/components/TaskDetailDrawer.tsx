@@ -31,6 +31,7 @@ import { DynamicTaskIcon } from '../utils/lucideIconMap';
 import { formatRecurrenceBadge, isRecurringTask } from '../utils/recurrence';
 import { useAdminMode } from '../contexts/AdminModeContext';
 import { useAuth } from '../contexts/AuthContext';
+import { CalendarDateTimePicker } from './CalendarDateTimePicker';
 import { dispatchWebPushToScope } from '../services/webPush';
 import {
   fetchTaskAuditReport,
@@ -543,13 +544,14 @@ export const TaskDetailDrawer: React.FC<TaskDetailDrawerProps> = ({
                   :
                 </label>
                 <div className="flex items-center gap-2">
-                  <input
-                    id="reschedule-datetime"
-                    type="datetime-local"
-                    value={rescheduleValue}
-                    onChange={(e) => setRescheduleValue(e.target.value)}
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-orange-300 bg-white text-xs"
-                  />
+                  <div className="flex-1 min-w-0">
+                    <CalendarDateTimePicker
+                      id="reschedule-datetime"
+                      value={rescheduleValue}
+                      onChange={setRescheduleValue}
+                      className="border-orange-300"
+                    />
+                  </div>
                   <button
                     type="button"
                     onClick={async () => {
