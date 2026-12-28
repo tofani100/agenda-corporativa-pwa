@@ -1,0 +1,77 @@
+name: CI/CD — Build e Deploy Automático PROD
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy_prod:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependências Frontend
+        working-directory: frontend
+        run: npm ci
+
+      - name: Compilar PWA (Ambiente PROD)
+        working-directory: frontend
+        run: npm run build:prod
+
+      - name: Deploy Firebase PROD (Hosting + Firestore Rules)
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD != '' }}
+        env:
+          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD }}
+        run: |
+          printf '%s' "$FIREBASE_SA_JSON" > /tmp/firebase-sa-prod.json
+          export GOOGLE_APPLICATION_CREDENTIALS=/tmp/firebase-sa-prod.json
+          npx -y firebase-tools@latest deploy --only hosting,firestore:rules --project agenda-pernam-prod --non-interactive
+          rm -f /tmp/firebase-sa-prod.json
+
+      - name: Aviso se secret PROD não configurada
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PROD == '' }}
+        run: |
+          echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT_PROD não configurada. Build PROD validado, mas deploy pulado."
+
+      - name: Verificar se backend-cloud-run foi alterado
+        id: backend_diff
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only HEAD~1 HEAD | grep -q '^backend-cloud-run/'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Autenticar Google Cloud (Cloud Run)
+        if: ${{ steps.backend_diff.outputs.changed == 'true' && secrets.GCP_CLOUD_RUN_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_CLOUD_RUN_SA_KEY }}
+
+      - name: Deploy Backend Cloud Run (agenda-pernam-api)
+        if: ${{ steps.backend_diff.outputs.changed == 'true' && secrets.GCP_CLOUD_RUN_SA_KEY != '' }}
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: agenda-pernam-api
+          region: us-east1
+          project_id: golden-formula-bv7sv
+          source: ./backend-cloud-run
+          flags: '--allow-unauthenticated --memory=1Gi'
